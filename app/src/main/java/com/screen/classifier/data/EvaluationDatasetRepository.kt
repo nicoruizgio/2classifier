@@ -10,6 +10,8 @@ import com.screen.classifier.data.local.EvaluationScoreEntity
 import com.screen.classifier.data.local.EvaluationUnitEntity
 import com.screen.classifier.data.local.LabelListCodec
 import com.screen.classifier.domain.Clock
+import com.screen.classifier.domain.ContentUnit
+import com.screen.classifier.domain.ContentUnitGroundTruth
 import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.EvaluationDataset
 import com.screen.classifier.domain.EvaluationDatasetSourceType
@@ -67,6 +69,67 @@ class EvaluationDatasetRepository(
             list.map { it.toDomain() }
         }
 
+    fun observeSessionContentUnits(datasetId: Long): Flow<List<ContentUnit>> =
+        dao.observeSessionContentUnitsForDataset(datasetId).map { list ->
+            list.map { it.toDomain() }
+        }
+
+    fun observeSessionGroundTruth(datasetId: Long): Flow<Map<Long, ContentUnitGroundTruth>> =
+        dao.observeSessionGroundTruthForDataset(datasetId).map { list ->
+            list.associate { entity -> entity.contentUnitId to entity.toDomain() }
+        }
+
+    suspend fun updateCandidateLabels(
+        datasetId: Long,
+        candidateLabels: List<String>,
+    ) {
+        val cleaned = GroundTruthRepository.canonicalizeLabels(candidateLabels)
+        require(cleaned.isNotEmpty()) {
+            "Enter at least one candidate label."
+        }
+        dao.updateCandidateLabels(
+            datasetId = datasetId,
+            candidateLabels = LabelListCodec.encode(cleaned),
+        )
+    }
+
+    suspend fun setCsvUnitGroundTruth(
+        unitId: Long,
+        labels: List<String>,
+    ) {
+        val cleaned = GroundTruthRepository.canonicalizeLabels(labels)
+        dao.updateEvaluationUnitGroundTruth(
+            unitId = unitId,
+            groundTruthLabels = LabelListCodec.encode(cleaned),
+            isLabeled = true,
+        )
+    }
+
+    suspend fun toggleCsvUnitGroundTruthLabel(
+        unitId: Long,
+        label: String,
+    ) {
+        val trimmed = label.trim()
+        if (trimmed.isEmpty()) return
+        val existing = dao.getEvaluationUnitById(unitId)?.toDomain() ?: return
+        val currentLabels = if (existing.isLabeled) existing.groundTruthLabels else emptyList()
+        val alreadyHas = currentLabels.any { it.equals(trimmed, ignoreCase = true) }
+        val updated = if (alreadyHas) {
+            currentLabels.filterNot { it.equals(trimmed, ignoreCase = true) }
+        } else {
+            currentLabels + trimmed
+        }
+        setCsvUnitGroundTruth(unitId = unitId, labels = updated)
+    }
+
+    suspend fun clearCsvUnitGroundTruth(unitId: Long) {
+        dao.updateEvaluationUnitGroundTruth(
+            unitId = unitId,
+            groundTruthLabels = "",
+            isLabeled = false,
+        )
+    }
+
     suspend fun importDataset(
         name: String,
         sourceFileName: String?,
@@ -98,6 +161,7 @@ class EvaluationDatasetRepository(
                     rowIndex = unit.rowIndex,
                     text = unit.text,
                     groundTruthLabels = LabelListCodec.encode(unit.groundTruthLabels),
+                    isLabeled = true,
                 )
             }
         }

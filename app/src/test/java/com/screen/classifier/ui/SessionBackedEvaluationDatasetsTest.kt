@@ -239,6 +239,7 @@ class SessionBackedEvaluationDatasetsTest {
                 datasetId = datasetId,
                 repository = evaluationDatasetRepository,
                 sessionRepository = sessionRepository,
+                groundTruthRepository = groundTruthRepository,
                 workScheduler = fakeScheduler,
                 classifierManager = classifierManager,
                 csvExporter = evaluationCsvExporter,

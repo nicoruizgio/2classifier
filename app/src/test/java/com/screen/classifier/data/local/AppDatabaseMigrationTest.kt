@@ -218,9 +218,9 @@ class AppDatabaseMigrationTest {
             )
         }
 
-        // Open through Room with MIGRATION_5_6 (no destructive fallback)
+        // Open through Room with MIGRATION_5_6 and MIGRATION_6_7 (no destructive fallback)
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_5_6)
+            .addMigrations(AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
         migratedDb = db
@@ -263,5 +263,238 @@ class AppDatabaseMigrationTest {
         assertTrue(evalRepo.getSessionDatasetScores(sessionDatasetId).isEmpty())
         assertEquals(1, sessionRepo.getAllSessions().size)
         assertEquals(listOf("politics"), gtRepo.getForSession(1L)[10L]?.labels)
+    }
+
+    @Test
+    fun migratesFromVersion6To7PreservingEmptyCsvRowsAsExplicitNegative() = runTest {
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+            db.execSQL("PRAGMA user_version = 6")
+            db.execSQL(
+                """
+                CREATE TABLE `sessions` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `started_at_millis` INTEGER NOT NULL,
+                    `ended_at_millis` INTEGER
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `content_units` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `content_type` TEXT NOT NULL,
+                    `text` TEXT NOT NULL,
+                    `author_handle` TEXT,
+                    `is_sponsored` INTEGER NOT NULL,
+                    `captured_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_content_units_session_id` ON `content_units` (`session_id`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_datasets` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `source_file_name` TEXT,
+                    `imported_at_millis` INTEGER NOT NULL,
+                    `candidate_labels` TEXT NOT NULL,
+                    `hypothesis_template` TEXT NOT NULL,
+                    `classification_status` TEXT NOT NULL,
+                    `classified_unit_count` INTEGER NOT NULL,
+                    `classified_at_millis` INTEGER,
+                    `last_error` TEXT,
+                    `source_type` TEXT NOT NULL DEFAULT 'CSV'
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_units` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `dataset_id` INTEGER NOT NULL,
+                    `row_index` INTEGER NOT NULL,
+                    `text` TEXT NOT NULL,
+                    `ground_truth_labels` TEXT NOT NULL,
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_evaluation_units_dataset_id` ON `evaluation_units` (`dataset_id`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_scores` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `dataset_id` INTEGER NOT NULL,
+                    `unit_id` INTEGER NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `probability` REAL NOT NULL,
+                    `scored_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`unit_id`) REFERENCES `evaluation_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_evaluation_scores_dataset_id` ON `evaluation_scores` (`dataset_id`)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX `index_evaluation_scores_unit_id_label` ON `evaluation_scores` (`unit_id`, `label`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `session_classification_runs` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `model_name` TEXT NOT NULL,
+                    `hypothesis_template` TEXT NOT NULL,
+                    `labels` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `processed_units` INTEGER NOT NULL,
+                    `total_units` INTEGER NOT NULL,
+                    `created_at_millis` INTEGER NOT NULL,
+                    `completed_at_millis` INTEGER,
+                    `last_error` TEXT,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_session_classification_runs_session_id` ON `session_classification_runs` (`session_id`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `content_unit_scores` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `run_id` INTEGER NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `content_unit_id` INTEGER NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `probability` REAL NOT NULL,
+                    `scored_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`run_id`) REFERENCES `session_classification_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_content_unit_scores_run_id` ON `content_unit_scores` (`run_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX `index_content_unit_scores_session_id` ON `content_unit_scores` (`session_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX `index_content_unit_scores_content_unit_id` ON `content_unit_scores` (`content_unit_id`)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX `index_content_unit_scores_run_id_content_unit_id_label` ON `content_unit_scores` (`run_id`, `content_unit_id`, `label`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `content_unit_ground_truth` (
+                    `content_unit_id` INTEGER NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `labels` TEXT NOT NULL,
+                    `labeled_at_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`content_unit_id`),
+                    FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_content_unit_ground_truth_session_id` ON `content_unit_ground_truth` (`session_id`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_dataset_sessions` (
+                    `dataset_id` INTEGER NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `added_at_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`dataset_id`, `session_id`),
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_evaluation_dataset_sessions_dataset_id` ON `evaluation_dataset_sessions` (`dataset_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX `index_evaluation_dataset_sessions_session_id` ON `evaluation_dataset_sessions` (`session_id`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_content_unit_scores` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `dataset_id` INTEGER NOT NULL,
+                    `content_unit_id` INTEGER NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `probability` REAL NOT NULL,
+                    `scored_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_evaluation_content_unit_scores_dataset_id` ON `evaluation_content_unit_scores` (`dataset_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX `index_evaluation_content_unit_scores_content_unit_id` ON `evaluation_content_unit_scores` (`content_unit_id`)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX `index_evaluation_content_unit_scores_dataset_id_content_unit_id_label` ON `evaluation_content_unit_scores` (`dataset_id`, `content_unit_id`, `label`)",
+            )
+
+            db.execSQL(
+                """
+                INSERT INTO `evaluation_datasets`
+                (`id`, `name`, `source_file_name`, `imported_at_millis`, `candidate_labels`, `hypothesis_template`, `classification_status`, `classified_unit_count`, `classified_at_millis`, `last_error`, `source_type`)
+                VALUES (100, 'Existing CSV', 'existing.csv', 1700000030000, 'politics', 'This text is about {}.', 'NOT_CLASSIFIED', 0, NULL, NULL, 'CSV')
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "INSERT INTO `evaluation_units` (`id`, `dataset_id`, `row_index`, `text`, `ground_truth_labels`) VALUES (201, 100, 0, 'Election update', 'politics')",
+            )
+            db.execSQL(
+                "INSERT INTO `evaluation_units` (`id`, `dataset_id`, `row_index`, `text`, `ground_truth_labels`) VALUES (202, 100, 1, 'Cat photo', '')",
+            )
+        }
+
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(AppDatabase.MIGRATION_6_7)
+            .allowMainThreadQueries()
+            .build()
+        migratedDb = db
+
+        val evalRepo = EvaluationDatasetRepository(db.evaluationDatasetDao())
+        val dataset = evalRepo.getDataset(100L)!!
+        assertEquals(2, dataset.unitCount)
+        assertEquals(2, dataset.labeledUnitCount)
+
+        val units = evalRepo.getUnits(100L)
+        assertEquals(2, units.size)
+        assertTrue(units[0].isLabeled)
+        assertEquals(listOf("politics"), units[0].groundTruthLabels)
+        assertTrue(units[1].isLabeled)
+        assertEquals(emptyList<String>(), units[1].groundTruthLabels)
+
+        // Clearing row 202 transitions it to unlabeled and decrements labeledUnitCount
+        evalRepo.clearCsvUnitGroundTruth(202L)
+        val afterClear = evalRepo.getDataset(100L)!!
+        assertEquals(1, afterClear.labeledUnitCount)
+        val clearedUnit = evalRepo.getUnits(100L).first { it.id == 202L }
+        assertEquals(false, clearedUnit.isLabeled)
     }
 }

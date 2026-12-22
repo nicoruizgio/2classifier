@@ -38,6 +38,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,28 +48,49 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.screen.classifier.domain.ConfusionOutcome
+import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.EvaluationDataset
 import com.screen.classifier.domain.EvaluationSummaryMetrics
 import com.screen.classifier.domain.EvaluationUnitOutcome
 import com.screen.classifier.domain.LabelEvaluationMetrics
+import com.screen.classifier.domain.SessionClassificationDefaults
 import com.screen.classifier.export.EvaluationCsvExporter
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EvaluationDatasetDetailScreen(
     uiState: EvaluationDatasetDetailUiState,
+    onSelectTab: (EvaluationDetailTab) -> Unit,
+    onSelectLabelFilter: (LabelFilter) -> Unit,
+    onLabelSearchQueryChanged: (String) -> Unit,
+    onToggleShowPredictionsOnLabelTab: (Boolean) -> Unit,
+    onSetUnitGroundTruthLabels: (EvaluationLabelableUnit, List<String>) -> Unit,
+    onToggleUnitGroundTruthLabel: (EvaluationLabelableUnit, String) -> Unit,
+    onClearUnitGroundTruth: (EvaluationLabelableUnit) -> Unit,
+    onOpenEditCandidateLabelsDialog: () -> Unit,
+    onDismissEditCandidateLabelsDialog: () -> Unit,
+    onUpdateEditCandidateLabelsText: (String) -> Unit,
+    onConfirmEditCandidateLabels: () -> Unit,
     onThresholdChanged: (Float) -> Unit,
     onOpenEditSessionsDialog: () -> Unit,
     onDismissEditSessionsDialog: () -> Unit,
@@ -93,6 +115,8 @@ fun EvaluationDatasetDetailScreen(
     BackHandler(enabled = activeDrillDown != null) {
         onCloseErrorDrillDown()
     }
+
+    var editingUnit by remember { mutableStateOf<EvaluationLabelableUnit?>(null) }
 
     val createPredictionsCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv"),
@@ -142,21 +166,865 @@ fun EvaluationDatasetDetailScreen(
         return
     }
 
+    Column(modifier = modifier.fillMaxSize()) {
+        CompactEvaluationHeader(
+            dataset = dataset,
+            labeledCount = uiState.labeledUnitCount,
+            scoredCount = uiState.scoredUnitCount,
+            totalCount = uiState.allLabelableUnits.size,
+            isModelConfigured = uiState.isModelConfigured,
+            onEditCandidateLabels = onOpenEditCandidateLabelsDialog,
+            onEditSessions = onOpenEditSessionsDialog,
+            onRunClassification = onRunClassification,
+            onCancelClassification = onCancelClassification,
+        )
+
+        val tabs = EvaluationDetailTab.entries
+        val selectedTabIndex = tabs.indexOf(uiState.selectedTab).coerceAtLeast(0)
+        PrimaryTabRow(selectedTabIndex = selectedTabIndex) {
+            tabs.forEach { tab ->
+                val title = when (tab) {
+                    EvaluationDetailTab.LABEL -> "Label (${uiState.allLabelableUnits.size})"
+                    EvaluationDetailTab.METRICS -> "Metrics"
+                }
+                Tab(
+                    selected = uiState.selectedTab == tab,
+                    onClick = { onSelectTab(tab) },
+                    text = { Text(title) },
+                )
+            }
+        }
+
+        when (uiState.selectedTab) {
+            EvaluationDetailTab.LABEL -> {
+                EvaluationLabelTabContent(
+                    uiState = uiState,
+                    dataset = dataset,
+                    onSelectLabelFilter = onSelectLabelFilter,
+                    onLabelSearchQueryChanged = onLabelSearchQueryChanged,
+                    onToggleShowPredictions = onToggleShowPredictionsOnLabelTab,
+                    onSetUnitGroundTruthLabels = onSetUnitGroundTruthLabels,
+                    onToggleUnitGroundTruthLabel = onToggleUnitGroundTruthLabel,
+                    onClearUnitGroundTruth = onClearUnitGroundTruth,
+                    onEditUnitCustomLabels = { unit -> editingUnit = unit },
+                    onDismissFeedback = onDismissFeedback,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            EvaluationDetailTab.METRICS -> {
+                EvaluationMetricsTabContent(
+                    uiState = uiState,
+                    dataset = dataset,
+                    onThresholdChanged = onThresholdChanged,
+                    onOpenErrorDrillDown = onOpenErrorDrillDown,
+                    onSavePredictionsCsv = {
+                        createPredictionsCsvLauncher.launch(
+                            EvaluationCsvExporter.defaultPredictionsFileName(dataset.id),
+                        )
+                    },
+                    onSharePredictionsCsv = onSharePredictionsCsv,
+                    onSaveSummaryCsv = {
+                        createSummaryCsvLauncher.launch(
+                            EvaluationCsvExporter.defaultSummaryMetricsFileName(dataset.id),
+                        )
+                    },
+                    onShareSummaryCsv = onShareSummaryMetricsCsv,
+                    onDismissFeedback = onDismissFeedback,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+
+    val unitToEdit = editingUnit
+    if (unitToEdit != null) {
+        EditEvaluationUnitGroundTruthDialog(
+            unit = unitToEdit,
+            onSave = { labels ->
+                editingUnit = null
+                onSetUnitGroundTruthLabels(unitToEdit, labels)
+            },
+            onDismiss = { editingUnit = null },
+        )
+    }
+
+    val editLabels = uiState.editCandidateLabelsDialog
+    if (editLabels != null) {
+        val parsedLabels = remember(editLabels.labelsText) {
+            SessionClassificationDefaults.parseCandidateLabels(editLabels.labelsText)
+        }
+        AlertDialog(
+            onDismissRequest = { if (!editLabels.isSaving) onDismissEditCandidateLabelsDialog() },
+            title = { Text("Edit Candidate Labels") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Candidate labels drive quick-label chips and the next classification run.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = editLabels.labelsText,
+                        onValueChange = onUpdateEditCandidateLabelsText,
+                        label = { Text("Candidate labels (comma-separated)") },
+                        singleLine = true,
+                        enabled = !editLabels.isSaving,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    CandidateLabelChips(
+                        labels = parsedLabels,
+                        onRemoveLabel = { label ->
+                            onUpdateEditCandidateLabelsText(
+                                SessionClassificationDefaults.removeCandidateLabel(
+                                    editLabels.labelsText,
+                                    label,
+                                ),
+                            )
+                        },
+                    )
+                    if (!editLabels.errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = editLabels.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onConfirmEditCandidateLabels,
+                    enabled = !editLabels.isSaving && parsedLabels.isNotEmpty(),
+                ) {
+                    Text(if (editLabels.isSaving) "Saving..." else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissEditCandidateLabelsDialog,
+                    enabled = !editLabels.isSaving,
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    val editSessions = uiState.editSessionsDialog
+    if (editSessions != null) {
+        val allSelected = uiState.availableSessions.isNotEmpty() &&
+            uiState.availableSessions.all { it.id in editSessions.selectedSessionIds }
+        AlertDialog(
+            onDismissRequest = { if (!editSessions.isSaving) onDismissEditSessionsDialog() },
+            title = { Text("Edit Sessions") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SessionMultiSelectList(
+                        sessions = uiState.availableSessions,
+                        selectedSessionIds = editSessions.selectedSessionIds,
+                        allSelected = allSelected,
+                        enabled = !editSessions.isSaving,
+                        onToggleSelectAll = onToggleEditSelectAllSessions,
+                        onToggleSession = onToggleEditSessionSelection,
+                    )
+                    if (!editSessions.errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = editSessions.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onConfirmEditSessions,
+                    enabled = !editSessions.isSaving,
+                ) {
+                    Text(if (editSessions.isSaving) "Saving..." else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissEditSessionsDialog,
+                    enabled = !editSessions.isSaving,
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactEvaluationHeader(
+    dataset: EvaluationDataset,
+    labeledCount: Int,
+    scoredCount: Int,
+    totalCount: Int,
+    isModelConfigured: Boolean,
+    onEditCandidateLabels: () -> Unit,
+    onEditSessions: () -> Unit,
+    onRunClassification: () -> Unit,
+    onCancelClassification: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = dataset.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                DatasetSourceBadge(dataset = dataset)
+            }
+
+            Text(
+                text = "Labeled: $labeledCount / $totalCount · Scored: $scoredCount / $totalCount",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    dataset.candidateLabels.forEach { label ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            shape = MaterialTheme.shapes.small,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = onEditCandidateLabels,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Labels", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+
+            if (dataset.classificationStatus.isInProgress) {
+                val progressText = if (dataset.classificationStatus == EvaluationClassificationStatus.QUEUED) {
+                    "Queued for on-device classification..."
+                } else {
+                    "Classifying ${dataset.classifiedUnitCount} / $totalCount units..."
+                }
+                Text(
+                    text = progressText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                if (dataset.classificationStatus == EvaluationClassificationStatus.QUEUED) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(
+                        progress = { dataset.progressFraction },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (dataset.classificationStatus.isInProgress) {
+                    OutlinedButton(
+                        onClick = onCancelClassification,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Cancel,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Cancel", style = MaterialTheme.typography.labelMedium)
+                    }
+                } else {
+                    val isRerun = dataset.classificationStatus == EvaluationClassificationStatus.COMPLETED ||
+                        dataset.classificationStatus == EvaluationClassificationStatus.FAILED ||
+                        dataset.classificationStatus == EvaluationClassificationStatus.CANCELLED
+                    OutlinedButton(
+                        onClick = onRunClassification,
+                        enabled = isModelConfigured && totalCount > 0,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isRerun) Icons.Default.Refresh else Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (isRerun) "Re-run Classifier" else "Run Classifier",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+                if (dataset.isSessionBacked) {
+                    OutlinedButton(
+                        onClick = onEditSessions,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Edit Sessions", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EvaluationLabelTabContent(
+    uiState: EvaluationDatasetDetailUiState,
+    dataset: EvaluationDataset,
+    onSelectLabelFilter: (LabelFilter) -> Unit,
+    onLabelSearchQueryChanged: (String) -> Unit,
+    onToggleShowPredictions: (Boolean) -> Unit,
+    onSetUnitGroundTruthLabels: (EvaluationLabelableUnit, List<String>) -> Unit,
+    onToggleUnitGroundTruthLabel: (EvaluationLabelableUnit, String) -> Unit,
+    onClearUnitGroundTruth: (EvaluationLabelableUnit) -> Unit,
+    onEditUnitCustomLabels: (EvaluationLabelableUnit) -> Unit,
+    onDismissFeedback: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val taggingLabels = remember(dataset.candidateLabels) {
+        dataset.candidateLabels.ifEmpty { SessionClassificationDefaults.DEFAULT_CANDIDATE_LABELS }
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (uiState.actionError != null) {
+            item(key = "label_action_error") {
+                FeedbackBanner(
+                    message = uiState.actionError,
+                    isError = true,
+                    onDismiss = onDismissFeedback,
+                )
+            }
+        }
+
+        if (uiState.exportMessage != null) {
+            item(key = "label_status_message") {
+                FeedbackBanner(
+                    message = uiState.exportMessage,
+                    isError = false,
+                    onDismiss = onDismissFeedback,
+                )
+            }
+        }
+
+        item(key = "label_filter_chips") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = uiState.labelFilter == LabelFilter.ALL,
+                    onClick = { onSelectLabelFilter(LabelFilter.ALL) },
+                    label = { Text("All (${uiState.allLabelableUnits.size})") },
+                )
+                FilterChip(
+                    selected = uiState.labelFilter == LabelFilter.UNLABELED,
+                    onClick = { onSelectLabelFilter(LabelFilter.UNLABELED) },
+                    label = { Text("Unlabeled (${uiState.unlabeledUnitCount})") },
+                )
+                FilterChip(
+                    selected = uiState.labelFilter == LabelFilter.LABELED,
+                    onClick = { onSelectLabelFilter(LabelFilter.LABELED) },
+                    label = { Text("Labeled (${uiState.labeledUnitCount})") },
+                )
+            }
+        }
+
+        item(key = "label_search_bar") {
+            OutlinedTextField(
+                value = uiState.labelSearchQuery,
+                onValueChange = onLabelSearchQueryChanged,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        if (dataset.isSessionBacked) {
+                            "Search text or @author..."
+                        } else {
+                            "Search text..."
+                        },
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search units",
+                    )
+                },
+                trailingIcon = {
+                    if (uiState.labelSearchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onLabelSearchQueryChanged("") }) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = "Clear search",
+                            )
+                        }
+                    }
+                },
+            )
+        }
+
+        item(key = "label_show_predictions_toggle") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Show predictions & scores",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = if (uiState.showPredictionsOnLabelTab) {
+                            "Showing classifier scores on scored units"
+                        } else {
+                            "Hidden to prevent labeling bias"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = uiState.showPredictionsOnLabelTab,
+                    onCheckedChange = onToggleShowPredictions,
+                )
+            }
+        }
+
+        if (uiState.allLabelableUnits.isEmpty()) {
+            item(key = "label_empty_dataset") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "No units in this Evaluation Dataset",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (dataset.isSessionBacked) {
+                                "Use Edit Sessions above to add captured Sessions to this Evaluation Dataset."
+                            } else {
+                                "This CSV Evaluation Dataset has no rows."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+        } else if (uiState.filteredLabelableUnits.isEmpty()) {
+            item(key = "label_empty_filter") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "No units match the current filter or search.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+        } else {
+            items(
+                items = uiState.filteredLabelableUnits,
+                key = { unit -> "label_unit_${if (unit.isSessionUnit) "s" else "c"}_${unit.id}" },
+            ) { unit ->
+                EvaluationLabelableUnitCard(
+                    unit = unit,
+                    taggingLabels = taggingLabels,
+                    showPredictions = uiState.showPredictionsOnLabelTab,
+                    threshold = uiState.confidenceThreshold,
+                    onSetGroundTruthLabels = { labels -> onSetUnitGroundTruthLabels(unit, labels) },
+                    onToggleGroundTruthLabel = { label -> onToggleUnitGroundTruthLabel(unit, label) },
+                    onClearGroundTruth = { onClearUnitGroundTruth(unit) },
+                    onEditCustomLabels = { onEditUnitCustomLabels(unit) },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EvaluationLabelableUnitCard(
+    unit: EvaluationLabelableUnit,
+    taggingLabels: List<String>,
+    showPredictions: Boolean,
+    threshold: Float,
+    onSetGroundTruthLabels: (List<String>) -> Unit,
+    onToggleGroundTruthLabel: (String) -> Unit,
+    onClearGroundTruth: () -> Unit,
+    onEditCustomLabels: () -> Unit,
+) {
+    val isSingleLabelMode = taggingLabels.size == 1
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (unit.isSessionUnit) {
+                    val contentType = unit.contentType ?: ContentType.FEED_POST
+                    val badgeContainer = when (contentType) {
+                        ContentType.FEED_POST -> MaterialTheme.colorScheme.primaryContainer
+                        ContentType.REEL -> MaterialTheme.colorScheme.secondaryContainer
+                        ContentType.COMMENT -> MaterialTheme.colorScheme.tertiaryContainer
+                    }
+                    val badgeContent = when (contentType) {
+                        ContentType.FEED_POST -> MaterialTheme.colorScheme.onPrimaryContainer
+                        ContentType.REEL -> MaterialTheme.colorScheme.onSecondaryContainer
+                        ContentType.COMMENT -> MaterialTheme.colorScheme.onTertiaryContainer
+                    }
+                    Surface(
+                        color = badgeContainer,
+                        contentColor = badgeContent,
+                        shape = MaterialTheme.shapes.small,
+                    ) {
+                        Text(
+                            text = contentType.displayLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        shape = MaterialTheme.shapes.small,
+                    ) {
+                        Text(
+                            text = "Session #${unit.sessionId}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+
+                    if (unit.isSponsored) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            shape = MaterialTheme.shapes.small,
+                        ) {
+                            Text(
+                                text = "Sponsored",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+
+                    if (!unit.authorHandle.isNullOrBlank()) {
+                        Text(
+                            text = "@${unit.authorHandle}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
+                    }
+                } else {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        shape = MaterialTheme.shapes.small,
+                    ) {
+                        Text(
+                            text = "Row #${(unit.rowIndex ?: 0) + 1}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = unit.text,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+
+            if (showPredictions && unit.isScored) {
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    unit.scoresByLabel.entries
+                        .sortedByDescending { it.value }
+                        .forEach { (label, probability) ->
+                            val isPositive = probability >= threshold
+                            Surface(
+                                color = if (isPositive) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = if (isPositive) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                shape = MaterialTheme.shapes.small,
+                            ) {
+                                Text(
+                                    text = String.format(
+                                        Locale.US,
+                                        "%s: %.2f",
+                                        label,
+                                        probability,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = if (isPositive) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = when {
+                        !unit.isLabeled -> "Ground Truth: Unlabeled"
+                        unit.groundTruthLabels.isEmpty() -> "Ground Truth: Negative"
+                        else -> "Ground Truth: ${unit.groundTruthLabels.joinToString(", ")}"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (unit.isLabeled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (unit.isLabeled) {
+                        TextButton(onClick = onClearGroundTruth) {
+                            Text("Clear", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    IconButton(
+                        onClick = onEditCustomLabels,
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit ground-truth labels",
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (isSingleLabelMode) {
+                    val primaryLabel = taggingLabels.single()
+                    val isMarkedPositive = unit.isLabeled &&
+                        unit.groundTruthLabels.any { it.equals(primaryLabel, ignoreCase = true) }
+                    val isMarkedNegative = unit.isExplicitNegative
+
+                    FilterChip(
+                        selected = isMarkedPositive,
+                        onClick = { onSetGroundTruthLabels(listOf(primaryLabel)) },
+                        label = { Text(primaryLabel) },
+                    )
+                    FilterChip(
+                        selected = isMarkedNegative,
+                        onClick = { onSetGroundTruthLabels(emptyList()) },
+                        label = { Text("Not $primaryLabel") },
+                    )
+                } else {
+                    val isMarkedNegative = unit.isExplicitNegative
+                    taggingLabels.forEach { label ->
+                        val isSelected = unit.isLabeled &&
+                            unit.groundTruthLabels.any { it.equals(label, ignoreCase = true) }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onToggleGroundTruthLabel(label) },
+                            label = { Text(label) },
+                        )
+                    }
+                    FilterChip(
+                        selected = isMarkedNegative,
+                        onClick = { onSetGroundTruthLabels(emptyList()) },
+                        label = { Text("None") },
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            val footerText = if (unit.isSessionUnit && unit.capturedAtMillis != null) {
+                "Unit #${unit.id} · Captured: ${SessionFormatters.formatTimestamp(unit.capturedAtMillis)}"
+            } else {
+                "Unit #${unit.id}"
+            }
+            Text(
+                text = footerText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditEvaluationUnitGroundTruthDialog(
+    unit: EvaluationLabelableUnit,
+    onSave: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var labelsText by remember(unit.id, unit.isLabeled, unit.groundTruthLabels) {
+        mutableStateOf(
+            if (unit.isLabeled) unit.groundTruthLabels.joinToString(", ") else "",
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Ground-Truth Labels") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Enter comma- or semicolon-separated label names. Leave empty to mark this unit as explicitly negative.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = labelsText,
+                    onValueChange = { labelsText = it },
+                    label = { Text("Ground-truth labels") },
+                    placeholder = { Text("e.g. politics, economy") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val parsed = SessionClassificationDefaults.parseCandidateLabels(labelsText)
+                    onSave(parsed)
+                },
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun EvaluationMetricsTabContent(
+    uiState: EvaluationDatasetDetailUiState,
+    dataset: EvaluationDataset,
+    onThresholdChanged: (Float) -> Unit,
+    onOpenErrorDrillDown: (ConfusionOutcome, String?) -> Unit,
+    onSavePredictionsCsv: () -> Unit,
+    onSharePredictionsCsv: () -> Unit,
+    onSaveSummaryCsv: () -> Unit,
+    onShareSummaryCsv: () -> Unit,
+    onDismissFeedback: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "dataset_header") {
-            EvaluationDatasetHeaderCard(
-                dataset = dataset,
-                isModelConfigured = uiState.isModelConfigured,
-                onEditSessions = onOpenEditSessionsDialog,
-                onRunClassification = onRunClassification,
-                onCancelClassification = onCancelClassification,
-            )
-        }
-
         if (uiState.actionError != null) {
             item(key = "action_error_banner") {
                 FeedbackBanner(
@@ -200,12 +1068,12 @@ fun EvaluationDatasetDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "No classification scores yet",
+                            text = "No evaluated units yet",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "Run the on-device classifier on this Evaluation Dataset to view TP/FP/TN/FN confusion matrices, Precision, Recall, F1, and error drill-down.",
+                            text = "Label units on the Label tab and run the on-device classifier to view TP/FP/TN/FN confusion matrices, Precision, Recall, F1, and error drill-down.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -265,183 +1133,11 @@ fun EvaluationDatasetDetailScreen(
                 EvaluationExportCard(
                     isExporting = uiState.isExporting,
                     threshold = uiState.confidenceThreshold,
-                    onSavePredictionsCsv = {
-                        createPredictionsCsvLauncher.launch(
-                            EvaluationCsvExporter.defaultPredictionsFileName(dataset.id),
-                        )
-                    },
+                    onSavePredictionsCsv = onSavePredictionsCsv,
                     onSharePredictionsCsv = onSharePredictionsCsv,
-                    onSaveSummaryCsv = {
-                        createSummaryCsvLauncher.launch(
-                            EvaluationCsvExporter.defaultSummaryMetricsFileName(dataset.id),
-                        )
-                    },
-                    onShareSummaryCsv = onShareSummaryMetricsCsv,
+                    onSaveSummaryCsv = onSaveSummaryCsv,
+                    onShareSummaryCsv = onShareSummaryCsv,
                 )
-            }
-        }
-    }
-
-    val editSessions = uiState.editSessionsDialog
-    if (editSessions != null) {
-        val allSelected = uiState.availableSessions.isNotEmpty() &&
-            uiState.availableSessions.all { it.id in editSessions.selectedSessionIds }
-        AlertDialog(
-            onDismissRequest = { if (!editSessions.isSaving) onDismissEditSessionsDialog() },
-            title = { Text("Edit Sessions") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SessionMultiSelectList(
-                        sessions = uiState.availableSessions,
-                        selectedSessionIds = editSessions.selectedSessionIds,
-                        allSelected = allSelected,
-                        enabled = !editSessions.isSaving,
-                        onToggleSelectAll = onToggleEditSelectAllSessions,
-                        onToggleSession = onToggleEditSessionSelection,
-                    )
-                    if (!editSessions.errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = editSessions.errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = onConfirmEditSessions,
-                    enabled = !editSessions.isSaving,
-                ) {
-                    Text(if (editSessions.isSaving) "Saving..." else "Save")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = onDismissEditSessionsDialog,
-                    enabled = !editSessions.isSaving,
-                ) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun EvaluationDatasetHeaderCard(
-    dataset: EvaluationDataset,
-    isModelConfigured: Boolean,
-    onEditSessions: () -> Unit,
-    onRunClassification: () -> Unit,
-    onCancelClassification: () -> Unit,
-) {
-    val unitLabel = "${dataset.unitCount} ${if (dataset.unitCount == 1) "unit" else "units"}"
-
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = dataset.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                DatasetSourceBadge(dataset = dataset)
-            }
-
-            if (!dataset.sourceFileName.isNullOrBlank()) {
-                Text(
-                    text = "Source: ${dataset.sourceFileName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Text(
-                text = "$unitLabel · Labeled: ${dataset.labeledUnitCount}/${dataset.unitCount} · ${if (dataset.isSessionBacked) "Created" else "Imported"} ${SessionFormatters.formatTimestamp(dataset.importedAtMillis)}",
-                style = MaterialTheme.typography.bodySmall,
-            )
-
-            if (dataset.classifiedAtMillis != null &&
-                dataset.classificationStatus == EvaluationClassificationStatus.COMPLETED
-            ) {
-                Text(
-                    text = "Classified: ${SessionFormatters.formatTimestamp(dataset.classifiedAtMillis)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            if (dataset.classificationStatus.isInProgress) {
-                val progressText = if (dataset.classificationStatus == EvaluationClassificationStatus.QUEUED) {
-                    "Queued for on-device classification..."
-                } else {
-                    "Classifying ${dataset.classifiedUnitCount} / ${dataset.unitCount} units..."
-                }
-                Text(
-                    text = progressText,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                )
-                if (dataset.classificationStatus == EvaluationClassificationStatus.QUEUED) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                } else {
-                    LinearProgressIndicator(
-                        progress = { dataset.progressFraction },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (dataset.classificationStatus.isInProgress) {
-                    OutlinedButton(onClick = onCancelClassification) {
-                        Icon(
-                            imageVector = Icons.Default.Cancel,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Cancel")
-                    }
-                } else {
-                    val isRerun = dataset.classificationStatus == EvaluationClassificationStatus.COMPLETED ||
-                        dataset.classificationStatus == EvaluationClassificationStatus.FAILED ||
-                        dataset.classificationStatus == EvaluationClassificationStatus.CANCELLED
-                    OutlinedButton(
-                        onClick = onRunClassification,
-                        enabled = isModelConfigured && dataset.unitCount > 0,
-                    ) {
-                        Icon(
-                            imageVector = if (isRerun) Icons.Default.Refresh else Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isRerun) "Re-run Classifier" else "Run Classifier")
-                    }
-                }
-                if (dataset.isSessionBacked) {
-                    OutlinedButton(onClick = onEditSessions) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Edit Sessions")
-                    }
-                }
             }
         }
     }
@@ -493,7 +1189,7 @@ private fun EvaluationThresholdCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Recomputes metrics live from stored raw scores ($evaluatedUnitCount/$totalUnitCount scored)",
+                    text = "Recomputes metrics live from stored raw scores ($evaluatedUnitCount/$totalUnitCount evaluated)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),

@@ -75,7 +75,7 @@ interface EvaluationDatasetDao {
                         INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
                         WHERE eds.dataset_id = d.id)
                    ELSE
-                       (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id)
+                       (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id AND u.is_labeled = 1)
                END AS labeled_unit_count,
                (SELECT COUNT(*) FROM evaluation_dataset_sessions eds WHERE eds.dataset_id = d.id) AS session_count
         FROM evaluation_datasets d
@@ -102,7 +102,7 @@ interface EvaluationDatasetDao {
                         INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
                         WHERE eds.dataset_id = d.id)
                    ELSE
-                       (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id)
+                       (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id AND u.is_labeled = 1)
                END AS labeled_unit_count,
                (SELECT COUNT(*) FROM evaluation_dataset_sessions eds WHERE eds.dataset_id = d.id) AS session_count
         FROM evaluation_datasets d
@@ -130,7 +130,7 @@ interface EvaluationDatasetDao {
                         INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
                         WHERE eds.dataset_id = d.id)
                    ELSE
-                       (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id)
+                       (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id AND u.is_labeled = 1)
                END AS labeled_unit_count,
                (SELECT COUNT(*) FROM evaluation_dataset_sessions eds WHERE eds.dataset_id = d.id) AS session_count
         FROM evaluation_datasets d
@@ -175,6 +175,56 @@ interface EvaluationDatasetDao {
         """,
     )
     fun observeUnitsForDataset(datasetId: Long): Flow<List<EvaluationUnitEntity>>
+
+    @Query("SELECT * FROM evaluation_units WHERE id = :unitId LIMIT 1")
+    suspend fun getEvaluationUnitById(unitId: Long): EvaluationUnitEntity?
+
+    @Query(
+        """
+        UPDATE evaluation_units
+        SET ground_truth_labels = :groundTruthLabels,
+            is_labeled = :isLabeled
+        WHERE id = :unitId
+        """,
+    )
+    suspend fun updateEvaluationUnitGroundTruth(
+        unitId: Long,
+        groundTruthLabels: String,
+        isLabeled: Boolean,
+    )
+
+    @Query(
+        """
+        UPDATE evaluation_datasets
+        SET candidate_labels = :candidateLabels
+        WHERE id = :datasetId
+        """,
+    )
+    suspend fun updateCandidateLabels(
+        datasetId: Long,
+        candidateLabels: String,
+    )
+
+    @Query(
+        """
+        SELECT cu.* FROM content_units cu
+        INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
+        WHERE eds.dataset_id = :datasetId
+        ORDER BY cu.session_id ASC, cu.captured_at_millis ASC, cu.id ASC
+        """,
+    )
+    fun observeSessionContentUnitsForDataset(datasetId: Long): Flow<List<ContentUnitEntity>>
+
+    @Query(
+        """
+        SELECT gt.* FROM content_unit_ground_truth gt
+        INNER JOIN content_units cu ON cu.id = gt.content_unit_id
+        INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
+        WHERE eds.dataset_id = :datasetId
+        ORDER BY gt.content_unit_id ASC
+        """,
+    )
+    fun observeSessionGroundTruthForDataset(datasetId: Long): Flow<List<ContentUnitGroundTruthEntity>>
 
     @Query(
         """

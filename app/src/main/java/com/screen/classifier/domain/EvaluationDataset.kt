@@ -58,6 +58,7 @@ data class EvaluationUnit(
     val rowIndex: Int,
     val text: String,
     val groundTruthLabels: List<String>,
+    val isLabeled: Boolean = true,
 )
 
 data class EvaluationScore(

@@ -7,13 +7,20 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.data.EvaluationDatasetRepository
+import com.screen.classifier.data.GroundTruthRepository
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.domain.ConfusionOutcome
+import com.screen.classifier.domain.ContentType
+import com.screen.classifier.domain.ContentUnit
+import com.screen.classifier.domain.ContentUnitGroundTruth
 import com.screen.classifier.domain.EvaluationDataset
 import com.screen.classifier.domain.EvaluationMetricsCalculator
+import com.screen.classifier.domain.EvaluationScore
 import com.screen.classifier.domain.EvaluationSummaryMetrics
+import com.screen.classifier.domain.EvaluationUnit
 import com.screen.classifier.domain.EvaluationUnitOutcome
 import com.screen.classifier.domain.Session
+import com.screen.classifier.domain.SessionClassificationDefaults
 import com.screen.classifier.evaluation.EvaluationWorkScheduler
 import com.screen.classifier.export.EvaluationCsvExporter
 import com.screen.classifier.export.SessionCsvSharer
@@ -27,6 +34,41 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+enum class EvaluationDetailTab(val label: String) {
+    LABEL("Label"),
+    METRICS("Metrics"),
+}
+
+enum class LabelFilter(val label: String) {
+    ALL("All"),
+    UNLABELED("Unlabeled"),
+    LABELED("Labeled"),
+}
+
+data class EvaluationLabelableUnit(
+    val id: Long,
+    val text: String,
+    val isLabeled: Boolean,
+    val groundTruthLabels: List<String>,
+    val scoresByLabel: Map<String, Float>,
+    val rowIndex: Int? = null,
+    val sessionId: Long? = null,
+    val contentType: ContentType? = null,
+    val authorHandle: String? = null,
+    val isSponsored: Boolean = false,
+    val capturedAtMillis: Long? = null,
+) {
+    val isSessionUnit: Boolean get() = sessionId != null
+    val isScored: Boolean get() = scoresByLabel.isNotEmpty()
+    val isExplicitNegative: Boolean get() = isLabeled && groundTruthLabels.isEmpty()
+
+    fun predictedLabels(threshold: Float): List<String> =
+        scoresByLabel.entries
+            .filter { it.value >= threshold }
+            .sortedByDescending { it.value }
+            .map { it.key }
+}
+
 data class ErrorDrillDownState(
     val outcome: ConfusionOutcome = ConfusionOutcome.FALSE_POSITIVE,
     val selectedLabel: String? = null,
@@ -39,11 +81,27 @@ data class EditSessionsDialogState(
     val errorMessage: String? = null,
 )
 
+data class EditCandidateLabelsDialogState(
+    val labelsText: String = "",
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+)
+
 data class EvaluationDatasetDetailUiState(
     val dataset: EvaluationDataset? = null,
+    val selectedTab: EvaluationDetailTab = EvaluationDetailTab.LABEL,
+    val allLabelableUnits: List<EvaluationLabelableUnit> = emptyList(),
+    val filteredLabelableUnits: List<EvaluationLabelableUnit> = emptyList(),
+    val labelFilter: LabelFilter = LabelFilter.ALL,
+    val labelSearchQuery: String = "",
+    val showPredictionsOnLabelTab: Boolean = false,
+    val labeledUnitCount: Int = 0,
+    val unlabeledUnitCount: Int = 0,
+    val scoredUnitCount: Int = 0,
     val linkedSessionIds: Set<Long> = emptySet(),
     val availableSessions: List<Session> = emptyList(),
     val editSessionsDialog: EditSessionsDialogState? = null,
+    val editCandidateLabelsDialog: EditCandidateLabelsDialogState? = null,
     val isModelConfigured: Boolean = false,
     val confidenceThreshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
     val summary: EvaluationSummaryMetrics? = null,
@@ -61,9 +119,14 @@ data class EvaluationDatasetDetailUiState(
 }
 
 private data class EvaluationDetailControls(
+    val selectedTab: EvaluationDetailTab = EvaluationDetailTab.LABEL,
+    val labelFilter: LabelFilter = LabelFilter.ALL,
+    val labelSearchQuery: String = "",
+    val showPredictionsOnLabelTab: Boolean = false,
     val confidenceThreshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
     val drillDown: ErrorDrillDownState? = null,
     val editSessionsDialog: EditSessionsDialogState? = null,
+    val editCandidateLabelsDialog: EditCandidateLabelsDialogState? = null,
     val isExporting: Boolean = false,
     val exportMessage: String? = null,
     val exportError: String? = null,
@@ -74,6 +137,7 @@ class EvaluationDatasetDetailViewModel(
     private val datasetId: Long,
     private val repository: EvaluationDatasetRepository,
     private val sessionRepository: SessionRepository,
+    private val groundTruthRepository: GroundTruthRepository,
     private val workScheduler: EvaluationWorkScheduler,
     private val classifierManager: ClassifierManager,
     private val csvExporter: EvaluationCsvExporter,
@@ -81,27 +145,100 @@ class EvaluationDatasetDetailViewModel(
 
     private val controls = MutableStateFlow(EvaluationDetailControls())
 
+    private val csvAndMetaFlow = combine(
+        repository.observeDataset(datasetId),
+        repository.observeUnits(datasetId),
+        repository.observeScores(datasetId),
+        repository.observeDatasetSessionIds(datasetId),
+        sessionRepository.observeSessions(),
+    ) { dataset, units, scores, linkedSessionIds, availableSessions ->
+        DetailDataBundle(
+            dataset = dataset,
+            units = units,
+            scores = scores,
+            linkedSessionIds = linkedSessionIds.toSet(),
+            availableSessions = availableSessions,
+        )
+    }
+
+    private val sessionDataFlow = combine(
+        repository.observeSessionContentUnits(datasetId),
+        repository.observeSessionGroundTruth(datasetId),
+        repository.observeSessionDatasetScores(datasetId),
+    ) { contentUnits, groundTruth, sessionScores ->
+        SessionDataBundle(
+            contentUnits = contentUnits,
+            groundTruthByUnitId = groundTruth,
+            scores = sessionScores,
+        )
+    }
+
     val uiState: StateFlow<EvaluationDatasetDetailUiState> = combine(
-        combine(
-            repository.observeDataset(datasetId),
-            repository.observeUnits(datasetId),
-            repository.observeScores(datasetId),
-            repository.observeDatasetSessionIds(datasetId),
-            sessionRepository.observeSessions(),
-        ) { dataset, units, scores, linkedSessionIds, availableSessions ->
-            DetailDataBundle(
-                dataset = dataset,
-                units = units,
-                scores = scores,
-                linkedSessionIds = linkedSessionIds.toSet(),
-                availableSessions = availableSessions,
-            )
-        },
+        csvAndMetaFlow,
+        sessionDataFlow,
         classifierManager.modelStore.snapshot,
         controls,
-    ) { bundle, storage, ui ->
+    ) { bundle, sessionData, storage, ui ->
         val dataset = bundle.dataset
         val candidateLabels = dataset?.candidateLabels.orEmpty()
+
+        val allLabelableUnits: List<EvaluationLabelableUnit> = when {
+            dataset == null -> emptyList()
+            dataset.isSessionBacked -> {
+                val scoresByUnitId = sessionData.scores.groupBy { it.unitId }
+                sessionData.contentUnits.map { unit ->
+                    val gt = sessionData.groundTruthByUnitId[unit.id]
+                    val unitScores = scoresByUnitId[unit.id].orEmpty()
+                        .associate { it.label to it.probability }
+                    EvaluationLabelableUnit(
+                        id = unit.id,
+                        text = unit.text,
+                        isLabeled = gt != null,
+                        groundTruthLabels = gt?.labels.orEmpty(),
+                        scoresByLabel = unitScores,
+                        sessionId = unit.sessionId,
+                        contentType = unit.contentType,
+                        authorHandle = unit.authorHandle,
+                        isSponsored = unit.isSponsored,
+                        capturedAtMillis = unit.capturedAtMillis,
+                    )
+                }
+            }
+            else -> {
+                val scoresByUnitId = bundle.scores.groupBy { it.unitId }
+                bundle.units.map { unit ->
+                    val unitScores = scoresByUnitId[unit.id].orEmpty()
+                        .associate { it.label to it.probability }
+                    EvaluationLabelableUnit(
+                        id = unit.id,
+                        text = unit.text,
+                        isLabeled = unit.isLabeled,
+                        groundTruthLabels = if (unit.isLabeled) unit.groundTruthLabels else emptyList(),
+                        scoresByLabel = unitScores,
+                        rowIndex = unit.rowIndex,
+                    )
+                }
+            }
+        }
+
+        val labeledUnitCount = allLabelableUnits.count { it.isLabeled }
+        val unlabeledUnitCount = allLabelableUnits.size - labeledUnitCount
+        val scoredUnitCount = allLabelableUnits.count { it.isScored }
+
+        val trimmedQuery = ui.labelSearchQuery.trim()
+        val authorQuery = trimmedQuery.removePrefix("@")
+        val filteredLabelableUnits = allLabelableUnits.filter { unit ->
+            val matchesFilter = when (ui.labelFilter) {
+                LabelFilter.ALL -> true
+                LabelFilter.UNLABELED -> !unit.isLabeled
+                LabelFilter.LABELED -> unit.isLabeled
+            }
+            val matchesQuery = trimmedQuery.isEmpty() ||
+                unit.text.contains(trimmedQuery, ignoreCase = true) ||
+                (authorQuery.isNotEmpty() && unit.authorHandle?.contains(authorQuery, ignoreCase = true) == true)
+            matchesFilter && matchesQuery
+        }
+
         val computed = if (dataset != null && !dataset.isSessionBacked) {
             EvaluationMetricsCalculator.evaluate(
                 candidateLabels = candidateLabels,
@@ -161,9 +298,19 @@ class EvaluationDatasetDetailViewModel(
 
         EvaluationDatasetDetailUiState(
             dataset = dataset,
+            selectedTab = ui.selectedTab,
+            allLabelableUnits = allLabelableUnits,
+            filteredLabelableUnits = filteredLabelableUnits,
+            labelFilter = ui.labelFilter,
+            labelSearchQuery = ui.labelSearchQuery,
+            showPredictionsOnLabelTab = ui.showPredictionsOnLabelTab,
+            labeledUnitCount = labeledUnitCount,
+            unlabeledUnitCount = unlabeledUnitCount,
+            scoredUnitCount = scoredUnitCount,
             linkedSessionIds = bundle.linkedSessionIds,
             availableSessions = bundle.availableSessions,
             editSessionsDialog = ui.editSessionsDialog,
+            editCandidateLabelsDialog = ui.editCandidateLabelsDialog,
             isModelConfigured = storage.isComplete,
             confidenceThreshold = ui.confidenceThreshold,
             summary = computed?.summary,
@@ -184,6 +331,164 @@ class EvaluationDatasetDetailViewModel(
             isModelConfigured = classifierManager.modelStore.snapshot.value.isComplete,
         ),
     )
+
+    fun selectTab(tab: EvaluationDetailTab) {
+        controls.update { it.copy(selectedTab = tab) }
+    }
+
+    fun selectLabelFilter(filter: LabelFilter) {
+        controls.update { it.copy(labelFilter = filter) }
+    }
+
+    fun updateLabelSearchQuery(query: String) {
+        controls.update { it.copy(labelSearchQuery = query) }
+    }
+
+    fun setShowPredictionsOnLabelTab(show: Boolean) {
+        controls.update { it.copy(showPredictionsOnLabelTab = show) }
+    }
+
+    fun toggleShowPredictionsOnLabelTab() {
+        controls.update { it.copy(showPredictionsOnLabelTab = !it.showPredictionsOnLabelTab) }
+    }
+
+    fun setUnitGroundTruthLabels(unit: EvaluationLabelableUnit, labels: List<String>) {
+        viewModelScope.launch {
+            runCatching {
+                if (unit.sessionId != null) {
+                    groundTruthRepository.setLabels(
+                        sessionId = unit.sessionId,
+                        contentUnitId = unit.id,
+                        labels = labels,
+                    )
+                } else {
+                    repository.setCsvUnitGroundTruth(
+                        unitId = unit.id,
+                        labels = labels,
+                    )
+                }
+            }.onFailure { err ->
+                controls.update {
+                    it.copy(actionError = err.message ?: "Failed to save ground-truth label.")
+                }
+            }
+        }
+    }
+
+    fun toggleUnitGroundTruthLabel(unit: EvaluationLabelableUnit, label: String) {
+        viewModelScope.launch {
+            runCatching {
+                if (unit.sessionId != null) {
+                    groundTruthRepository.toggleLabel(
+                        sessionId = unit.sessionId,
+                        contentUnitId = unit.id,
+                        label = label,
+                    )
+                } else {
+                    repository.toggleCsvUnitGroundTruthLabel(
+                        unitId = unit.id,
+                        label = label,
+                    )
+                }
+            }.onFailure { err ->
+                controls.update {
+                    it.copy(actionError = err.message ?: "Failed to update ground-truth label.")
+                }
+            }
+        }
+    }
+
+    fun clearUnitGroundTruth(unit: EvaluationLabelableUnit) {
+        viewModelScope.launch {
+            runCatching {
+                if (unit.sessionId != null) {
+                    groundTruthRepository.clearAnnotation(contentUnitId = unit.id)
+                } else {
+                    repository.clearCsvUnitGroundTruth(unitId = unit.id)
+                }
+            }.onFailure { err ->
+                controls.update {
+                    it.copy(actionError = err.message ?: "Failed to clear ground-truth label.")
+                }
+            }
+        }
+    }
+
+    fun openEditCandidateLabelsDialog() {
+        val currentLabels = uiState.value.dataset?.candidateLabels.orEmpty()
+        controls.update {
+            it.copy(
+                editCandidateLabelsDialog = EditCandidateLabelsDialogState(
+                    labelsText = currentLabels.joinToString(", "),
+                ),
+            )
+        }
+    }
+
+    fun dismissEditCandidateLabelsDialog() {
+        controls.update { it.copy(editCandidateLabelsDialog = null) }
+    }
+
+    fun updateEditCandidateLabelsText(text: String) {
+        controls.update { state ->
+            val dialog = state.editCandidateLabelsDialog ?: return@update state
+            state.copy(
+                editCandidateLabelsDialog = dialog.copy(
+                    labelsText = text,
+                    errorMessage = null,
+                ),
+            )
+        }
+    }
+
+    fun confirmEditCandidateLabels() {
+        val dialog = controls.value.editCandidateLabelsDialog ?: return
+        val parsed = SessionClassificationDefaults.parseCandidateLabels(dialog.labelsText)
+        if (parsed.isEmpty()) {
+            controls.update { state ->
+                state.copy(
+                    editCandidateLabelsDialog = state.editCandidateLabelsDialog?.copy(
+                        errorMessage = "Enter at least one candidate label.",
+                    ),
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            controls.update { state ->
+                state.copy(
+                    editCandidateLabelsDialog = state.editCandidateLabelsDialog?.copy(
+                        isSaving = true,
+                        errorMessage = null,
+                    ),
+                )
+            }
+            val result = runCatching {
+                repository.updateCandidateLabels(
+                    datasetId = datasetId,
+                    candidateLabels = parsed,
+                )
+            }
+            controls.update { state ->
+                result.fold(
+                    onSuccess = {
+                        state.copy(
+                            editCandidateLabelsDialog = null,
+                            exportMessage = "Updated candidate labels.",
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            editCandidateLabelsDialog = state.editCandidateLabelsDialog?.copy(
+                                isSaving = false,
+                                errorMessage = err.message ?: "Failed to update candidate labels.",
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+    }
 
     fun openEditSessionsDialog() {
         val currentLinked = uiState.value.linkedSessionIds
@@ -461,16 +766,23 @@ class EvaluationDatasetDetailViewModel(
 
     private data class DetailDataBundle(
         val dataset: EvaluationDataset?,
-        val units: List<com.screen.classifier.domain.EvaluationUnit>,
-        val scores: List<com.screen.classifier.domain.EvaluationScore>,
+        val units: List<EvaluationUnit>,
+        val scores: List<EvaluationScore>,
         val linkedSessionIds: Set<Long>,
         val availableSessions: List<Session>,
+    )
+
+    private data class SessionDataBundle(
+        val contentUnits: List<ContentUnit>,
+        val groundTruthByUnitId: Map<Long, ContentUnitGroundTruth>,
+        val scores: List<EvaluationScore>,
     )
 
     class Factory(
         private val datasetId: Long,
         private val repository: EvaluationDatasetRepository,
         private val sessionRepository: SessionRepository,
+        private val groundTruthRepository: GroundTruthRepository,
         private val workScheduler: EvaluationWorkScheduler,
         private val classifierManager: ClassifierManager,
         private val csvExporter: EvaluationCsvExporter,
@@ -484,6 +796,7 @@ class EvaluationDatasetDetailViewModel(
                 datasetId = datasetId,
                 repository = repository,
                 sessionRepository = sessionRepository,
+                groundTruthRepository = groundTruthRepository,
                 workScheduler = workScheduler,
                 classifierManager = classifierManager,
                 csvExporter = csvExporter,

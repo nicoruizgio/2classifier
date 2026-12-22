@@ -32,12 +32,15 @@ data class EvaluationUnitEntity(
     val text: String,
     @ColumnInfo(name = "ground_truth_labels")
     val groundTruthLabels: String,
+    @ColumnInfo(name = "is_labeled", defaultValue = "1")
+    val isLabeled: Boolean = true,
 ) {
     fun toDomain(): EvaluationUnit = EvaluationUnit(
         id = id,
         datasetId = datasetId,
         rowIndex = rowIndex,
         text = text,
-        groundTruthLabels = LabelListCodec.decode(groundTruthLabels),
+        groundTruthLabels = if (isLabeled) LabelListCodec.decode(groundTruthLabels) else emptyList(),
+        isLabeled = isLabeled,
     )
 }

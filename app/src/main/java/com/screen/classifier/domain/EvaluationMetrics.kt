@@ -94,17 +94,19 @@ object EvaluationMetricsCalculator {
         threshold: Float = DEFAULT_THRESHOLD,
     ): EvaluationComputationResult {
         val scoresByUnitId = scores.groupBy { it.unitId }
-        val scoredUnits = units.map { unit ->
-            val unitScores = scoresByUnitId[unit.id].orEmpty()
-                .associate { it.label to it.probability }
-            ScoredGroundTruthUnit(
-                unitId = unit.id,
-                rowIndex = unit.rowIndex,
-                text = unit.text,
-                groundTruthLabels = unit.groundTruthLabels,
-                scoresByLabel = unitScores,
-            )
-        }
+        val scoredUnits = units
+            .filter { it.isLabeled }
+            .map { unit ->
+                val unitScores = scoresByUnitId[unit.id].orEmpty()
+                    .associate { it.label to it.probability }
+                ScoredGroundTruthUnit(
+                    unitId = unit.id,
+                    rowIndex = unit.rowIndex,
+                    text = unit.text,
+                    groundTruthLabels = unit.groundTruthLabels,
+                    scoresByLabel = unitScores,
+                )
+            }
         return evaluateScoredUnits(
             candidateLabels = candidateLabels,
             units = scoredUnits,

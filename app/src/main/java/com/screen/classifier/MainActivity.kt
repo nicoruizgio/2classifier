@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     when {
                                         showingSessionDetail -> "Session #$selectedSessionId"
-                                        showingDatasetDetail -> "Evaluation Metrics"
+                                        showingDatasetDetail -> "Evaluation Dataset"
                                         else -> selectedTab.title
                                     },
                                 )
@@ -298,6 +298,7 @@ class MainActivity : ComponentActivity() {
                                         datasetId = activeDatasetId,
                                         repository = app.evaluationDatasetRepository,
                                         sessionRepository = app.sessionRepository,
+                                        groundTruthRepository = app.groundTruthRepository,
                                         workScheduler = app.evaluationWorkScheduler,
                                         classifierManager = app.classifierManager,
                                         csvExporter = app.evaluationCsvExporter,
@@ -306,6 +307,17 @@ class MainActivity : ComponentActivity() {
                                 val detailUiState by detailViewModel.uiState.collectAsStateWithLifecycle()
                                 EvaluationDatasetDetailScreen(
                                     uiState = detailUiState,
+                                    onSelectTab = detailViewModel::selectTab,
+                                    onSelectLabelFilter = detailViewModel::selectLabelFilter,
+                                    onLabelSearchQueryChanged = detailViewModel::updateLabelSearchQuery,
+                                    onToggleShowPredictionsOnLabelTab = detailViewModel::setShowPredictionsOnLabelTab,
+                                    onSetUnitGroundTruthLabels = detailViewModel::setUnitGroundTruthLabels,
+                                    onToggleUnitGroundTruthLabel = detailViewModel::toggleUnitGroundTruthLabel,
+                                    onClearUnitGroundTruth = detailViewModel::clearUnitGroundTruth,
+                                    onOpenEditCandidateLabelsDialog = detailViewModel::openEditCandidateLabelsDialog,
+                                    onDismissEditCandidateLabelsDialog = detailViewModel::dismissEditCandidateLabelsDialog,
+                                    onUpdateEditCandidateLabelsText = detailViewModel::updateEditCandidateLabelsText,
+                                    onConfirmEditCandidateLabels = detailViewModel::confirmEditCandidateLabels,
                                     onThresholdChanged = detailViewModel::updateConfidenceThreshold,
                                     onOpenEditSessionsDialog = detailViewModel::openEditSessionsDialog,
                                     onDismissEditSessionsDialog = detailViewModel::dismissEditSessionsDialog,
