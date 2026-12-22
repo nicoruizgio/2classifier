@@ -2,14 +2,14 @@
 set -euo pipefail
 
 # Helper script for researchers to:
-# 1. Download a compatible 4-bit Qwen3 GGUF model (default: Qwen3-1.7B Q4_K_M)
+# 1. Download an official Qwen3 GGUF model (default: Qwen/Qwen3-1.7B-GGUF Q8_0)
 # 2. Optionally push the .gguf file to an Android device via adb for offline SAF import
 # 3. Optionally clone llama.cpp into app/src/main/cpp/llama.cpp for ARM64 NDK/CMake builds
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT_DIR="${REPO_ROOT}/exported_llm"
-HF_REPO="unsloth/Qwen3-1.7B-GGUF"
-GGUF_FILE="Qwen3-1.7B-Q4_K_M.gguf"
+HF_REPO="Qwen/Qwen3-1.7B-GGUF"
+GGUF_FILE="Qwen3-1.7B-Q8_0.gguf"
 PUSH_ADB=false
 SETUP_LLAMACPP=false
 SKIP_DOWNLOAD=false

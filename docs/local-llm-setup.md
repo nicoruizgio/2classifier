@@ -2,9 +2,9 @@
 
 The Instagram Content Classifier runs local LLM inference strictly on-device via `llama.cpp` (Android NDK/JNI) with zero `INTERNET` permission in `AndroidManifest.xml` (see [ADR-0003](adr/0003-local-llm-llamacpp-gguf-classifier.md)).
 
-## 1. Obtaining a 4-bit Qwen3 `.gguf` Model
+## 1. Obtaining a Qwen3 `.gguf` Model
 
-The recommended default model is **`Qwen3-1.7B` (`Q4_K_M`, ~1.1 GB)**, which balances multilingual accuracy (English, Spanish, etc.) and memory footprint on mid-range ARM64 Android devices.
+The default download from the official `Qwen` Hugging Face repo is **`Qwen3-1.7B` (`Q8_0`, ~1.83 GB)**, which offers strong multilingual accuracy (English, Spanish, etc.) and runs directly from the upstream `Qwen/Qwen3-1.7B-GGUF` release. (You can also pass `--repo` / `--file` to use a smaller 4-bit `Q4_K_M` quant if you need a smaller footprint.)
 
 Use the helper script to download it on your computer:
 
@@ -50,6 +50,6 @@ JVM unit tests (`./gradlew testDebugUnitTest`) run without Android NDK or CMake 
 When a `.gguf` model and host-compiled `libllama_classifier_jni` are available on `java.library.path`:
 
 ```bash
-LOCAL_LLM_GGUF_PATH="$(pwd)/exported_llm/Qwen3-1.7B-Q4_K_M.gguf" \
+LOCAL_LLM_GGUF_PATH="$(pwd)/exported_llm/Qwen3-1.7B-Q8_0.gguf" \
 ./gradlew testDebugUnitTest --tests "*LocalLlmIntegrationTest*"
 ```
