@@ -14,8 +14,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         EvaluationDatasetEntity::class,
         EvaluationUnitEntity::class,
         EvaluationScoreEntity::class,
+        SessionClassificationRunEntity::class,
+        ContentUnitScoreEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -25,6 +27,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun contentUnitDao(): ContentUnitDao
 
     abstract fun evaluationDatasetDao(): EvaluationDatasetDao
+
+    abstract fun sessionClassificationDao(): SessionClassificationDao
 
     companion object {
         private const val DATABASE_NAME = "instagram_classifier.db"
@@ -107,13 +111,67 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `session_classification_runs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `session_id` INTEGER NOT NULL,
+                        `model_name` TEXT NOT NULL,
+                        `hypothesis_template` TEXT NOT NULL,
+                        `labels` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `processed_units` INTEGER NOT NULL,
+                        `total_units` INTEGER NOT NULL,
+                        `created_at_millis` INTEGER NOT NULL,
+                        `completed_at_millis` INTEGER,
+                        `last_error` TEXT,
+                        FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_session_classification_runs_session_id` ON `session_classification_runs` (`session_id`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `content_unit_scores` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `run_id` INTEGER NOT NULL,
+                        `session_id` INTEGER NOT NULL,
+                        `content_unit_id` INTEGER NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `probability` REAL NOT NULL,
+                        `scored_at_millis` INTEGER NOT NULL,
+                        FOREIGN KEY(`run_id`) REFERENCES `session_classification_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_content_unit_scores_run_id` ON `content_unit_scores` (`run_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_content_unit_scores_session_id` ON `content_unit_scores` (`session_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_content_unit_scores_content_unit_id` ON `content_unit_scores` (`content_unit_id`)",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_content_unit_scores_run_id_content_unit_id_label` ON `content_unit_scores` (`run_id`, `content_unit_id`, `label`)",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
         }
     }

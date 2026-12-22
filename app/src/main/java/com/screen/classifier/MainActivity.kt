@@ -223,6 +223,9 @@ class MainActivity : ComponentActivity() {
                                         sessionId = activeDetailId,
                                         sessionRepository = app.sessionRepository,
                                         contentUnitRepository = app.contentUnitRepository,
+                                        classificationRepository = app.sessionClassificationRepository,
+                                        workScheduler = app.sessionClassificationScheduler,
+                                        classifierManager = app.classifierManager,
                                         csvExporter = app.sessionCsvExporter,
                                     ),
                                 )
@@ -231,6 +234,12 @@ class MainActivity : ComponentActivity() {
                                     uiState = detailUiState,
                                     onSelectType = detailViewModel::selectType,
                                     onSearchQueryChanged = detailViewModel::updateSearchQuery,
+                                    onCandidateLabelsChanged = detailViewModel::updateCandidateLabelsText,
+                                    onHypothesisTemplateChanged = detailViewModel::updateHypothesisTemplate,
+                                    onRunClassification = detailViewModel::runClassification,
+                                    onCancelClassification = detailViewModel::cancelClassification,
+                                    onThresholdChanged = detailViewModel::updateConfidenceThreshold,
+                                    onSelectResultFilter = detailViewModel::selectResultFilter,
                                     onExportSessionToUri = { uri ->
                                         detailViewModel.exportSessionToUri(this, uri)
                                     },

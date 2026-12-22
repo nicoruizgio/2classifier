@@ -6,6 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,10 +21,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -31,27 +36,38 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.screen.classifier.domain.ContentType
-import com.screen.classifier.domain.ContentUnit
 import com.screen.classifier.domain.Session
+import com.screen.classifier.domain.SessionClassificationRun
+import com.screen.classifier.domain.SessionClassificationStatus
 import com.screen.classifier.export.SessionCsvExporter
+import java.util.Locale
 
 @Composable
 fun SessionDetailScreen(
     uiState: SessionDetailUiState,
     onSelectType: (ContentType?) -> Unit,
     onSearchQueryChanged: (String) -> Unit,
+    onCandidateLabelsChanged: (String) -> Unit,
+    onHypothesisTemplateChanged: (String) -> Unit,
+    onRunClassification: () -> Unit,
+    onCancelClassification: () -> Unit,
+    onThresholdChanged: (Float) -> Unit,
+    onSelectResultFilter: (ClassificationResultFilter) -> Unit,
     onExportSessionToUri: (Uri) -> Unit,
     onShareSessionCsv: () -> Unit,
     onDismissExportFeedback: () -> Unit,
@@ -143,6 +159,36 @@ fun SessionDetailScreen(
             }
         }
 
+        item(key = "session_classification_card") {
+            SessionClassificationCard(
+                latestRun = uiState.latestRun,
+                isModelConfigured = uiState.isModelConfigured,
+                hasUnits = uiState.allUnits.isNotEmpty(),
+                candidateLabelsText = uiState.candidateLabelsText,
+                hypothesisTemplate = uiState.hypothesisTemplate,
+                classificationError = uiState.classificationError,
+                onCandidateLabelsChanged = onCandidateLabelsChanged,
+                onHypothesisTemplateChanged = onHypothesisTemplateChanged,
+                onRunClassification = onRunClassification,
+                onCancelClassification = onCancelClassification,
+            )
+        }
+
+        if (uiState.scoredUnitCount > 0) {
+            item(key = "threshold_and_result_filters") {
+                ThresholdTuningCard(
+                    threshold = uiState.confidenceThreshold,
+                    scoredUnitCount = uiState.scoredUnitCount,
+                    positiveUnitCount = uiState.positiveUnitCount,
+                    negativeUnitCount = uiState.negativeUnitCount,
+                    positiveCountsByLabel = uiState.positiveCountsByLabel,
+                    selectedFilter = uiState.resultFilter,
+                    onThresholdChanged = onThresholdChanged,
+                    onSelectFilter = onSelectResultFilter,
+                )
+            }
+        }
+
         item(key = "search_bar") {
             OutlinedTextField(
                 value = uiState.searchQuery,
@@ -222,7 +268,7 @@ fun SessionDetailScreen(
                             text = if (uiState.allUnits.isEmpty()) {
                                 "Feed Posts, Reels, and Comments encountered while browsing Instagram during this Session appear here."
                             } else {
-                                "Try clearing your search query or switching the content type filter."
+                                "Try clearing your search query, adjusting the threshold, or switching filters."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                         )
@@ -232,9 +278,12 @@ fun SessionDetailScreen(
         } else {
             items(
                 items = uiState.filteredUnits,
-                key = { unit -> unit.id },
-            ) { unit ->
-                ContentUnitCard(unit = unit)
+                key = { item -> item.unit.id },
+            ) { item ->
+                ContentUnitCard(
+                    classifiedUnit = item,
+                    threshold = uiState.confidenceThreshold,
+                )
             }
         }
     }
@@ -316,7 +365,259 @@ private fun SessionSummaryCard(
 }
 
 @Composable
-private fun ContentUnitCard(unit: ContentUnit) {
+private fun SessionClassificationCard(
+    latestRun: SessionClassificationRun?,
+    isModelConfigured: Boolean,
+    hasUnits: Boolean,
+    candidateLabelsText: String,
+    hypothesisTemplate: String,
+    classificationError: String?,
+    onCandidateLabelsChanged: (String) -> Unit,
+    onHypothesisTemplateChanged: (String) -> Unit,
+    onRunClassification: () -> Unit,
+    onCancelClassification: () -> Unit,
+) {
+    val isInProgress = latestRun?.status?.isInProgress == true
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "On-Device Classification",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (latestRun != null) {
+                    RunStatusChip(status = latestRun.status)
+                }
+            }
+
+            if (latestRun != null && !isInProgress) {
+                val timestamp = latestRun.completedAtMillis ?: latestRun.createdAtMillis
+                Text(
+                    text = "Model: ${latestRun.modelName} · Labels: ${latestRun.labels.joinToString(", ")} · ${SessionFormatters.formatTimestamp(timestamp)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (latestRun != null && latestRun.status.isInProgress) {
+                val progressText = if (latestRun.status == SessionClassificationStatus.QUEUED) {
+                    "Queued for background classification..."
+                } else {
+                    "Classifying ${latestRun.processedUnits} / ${latestRun.totalUnits} Content Units..."
+                }
+                Text(
+                    text = progressText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                if (latestRun.status == SessionClassificationStatus.QUEUED) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(
+                        progress = { latestRun.progressFraction },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                OutlinedButton(onClick = onCancelClassification) {
+                    Icon(
+                        imageVector = Icons.Default.Cancel,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Cancel")
+                }
+            } else {
+                OutlinedTextField(
+                    value = candidateLabelsText,
+                    onValueChange = onCandidateLabelsChanged,
+                    label = { Text("Candidate labels (comma-separated)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = hypothesisTemplate,
+                    onValueChange = onHypothesisTemplateChanged,
+                    label = { Text("NLI hypothesis template") },
+                    supportingText = { Text("Use {} where each candidate label is inserted.") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                val errorToDisplay = classificationError ?: latestRun?.lastError
+                if (!errorToDisplay.isNullOrBlank()) {
+                    Text(
+                        text = errorToDisplay,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                } else if (!isModelConfigured) {
+                    Text(
+                        text = "Import an ONNX model and tokenizer in the Model tab to classify this Session.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Button(
+                    onClick = onRunClassification,
+                    enabled = isModelConfigured && hasUnits,
+                ) {
+                    Icon(
+                        imageVector = if (latestRun != null) Icons.Default.Refresh else Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (latestRun != null) "Re-classify Session" else "Classify Session")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThresholdTuningCard(
+    threshold: Float,
+    scoredUnitCount: Int,
+    positiveUnitCount: Int,
+    negativeUnitCount: Int,
+    positiveCountsByLabel: Map<String, Int>,
+    selectedFilter: ClassificationResultFilter,
+    onThresholdChanged: (Float) -> Unit,
+    onSelectFilter: (ClassificationResultFilter) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Confidence Threshold",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = String.format(Locale.US, "%.2f", threshold),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            Slider(
+                value = threshold,
+                onValueChange = onThresholdChanged,
+                valueRange = 0f..1f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Text(
+                text = "$positiveUnitCount of $scoredUnitCount scored units predicted positive at >= ${String.format(Locale.US, "%.2f", threshold)} (live from stored scores)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = selectedFilter == ClassificationResultFilter.All,
+                    onClick = { onSelectFilter(ClassificationResultFilter.All) },
+                    label = { Text("All") },
+                )
+                FilterChip(
+                    selected = selectedFilter == ClassificationResultFilter.PredictedPositive,
+                    onClick = { onSelectFilter(ClassificationResultFilter.PredictedPositive) },
+                    label = { Text("Positive ($positiveUnitCount)") },
+                )
+                FilterChip(
+                    selected = selectedFilter == ClassificationResultFilter.PredictedNegative,
+                    onClick = { onSelectFilter(ClassificationResultFilter.PredictedNegative) },
+                    label = { Text("Negative ($negativeUnitCount)") },
+                )
+                if (positiveCountsByLabel.size > 1) {
+                    positiveCountsByLabel.forEach { (label, count) ->
+                        val filter = ClassificationResultFilter.PredictedLabel(label)
+                        FilterChip(
+                            selected = selectedFilter == filter,
+                            onClick = { onSelectFilter(filter) },
+                            label = { Text("$label ($count)") },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RunStatusChip(status: SessionClassificationStatus) {
+    val (label, containerColor, contentColor) = when (status) {
+        SessionClassificationStatus.QUEUED -> Triple(
+            "Queued",
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        SessionClassificationStatus.RUNNING -> Triple(
+            "Running",
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        SessionClassificationStatus.COMPLETED -> Triple(
+            "Classified",
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+        SessionClassificationStatus.CANCELLED -> Triple(
+            "Cancelled",
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SessionClassificationStatus.FAILED -> Triple(
+            "Failed",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+        )
+    }
+
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = MaterialTheme.shapes.small,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ContentUnitCard(
+    classifiedUnit: ClassifiedContentUnit,
+    threshold: Float,
+) {
+    val unit = classifiedUnit.unit
     val capturedText = SessionFormatters.formatTimestamp(unit.capturedAtMillis)
 
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -381,6 +682,44 @@ private fun ContentUnitCard(unit: ContentUnit) {
                 text = unit.text,
                 style = MaterialTheme.typography.bodyMedium,
             )
+
+            if (classifiedUnit.isScored) {
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    classifiedUnit.scores.forEach { score ->
+                        val isPositive = score.probability >= threshold
+                        Surface(
+                            color = if (isPositive) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            contentColor = if (isPositive) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            shape = MaterialTheme.shapes.small,
+                        ) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "%s: %.2f",
+                                    score.label,
+                                    score.probability,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (isPositive) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(6.dp))
 

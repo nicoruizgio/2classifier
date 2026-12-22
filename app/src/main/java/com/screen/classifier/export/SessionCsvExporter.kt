@@ -1,7 +1,10 @@
 package com.screen.classifier.export
 
 import com.screen.classifier.data.ContentUnitRepository
+import com.screen.classifier.data.SessionClassificationRepository
 import com.screen.classifier.domain.ContentUnit
+import com.screen.classifier.domain.SessionClassificationDefaults
+import com.screen.classifier.domain.ThresholdEvaluator
 import java.io.OutputStream
 import java.time.Instant
 import java.time.ZoneOffset
@@ -20,30 +23,37 @@ data class SessionUnitExportMetadata(
  */
 class SessionCsvExporter(
     private val contentUnitRepository: ContentUnitRepository,
+    private val classificationRepository: SessionClassificationRepository? = null,
 ) {
 
     suspend fun exportSessionCsv(
         sessionId: Long,
-        metadataByUnitId: Map<Long, SessionUnitExportMetadata> = emptyMap(),
+        threshold: Float = SessionClassificationDefaults.DEFAULT_THRESHOLD,
+        metadataByUnitId: Map<Long, SessionUnitExportMetadata>? = null,
     ): String {
         val units = contentUnitRepository.getContentUnitsForSession(sessionId)
-        return formatUnits(units, metadataByUnitId)
+        val resolvedMetadata = metadataByUnitId ?: resolveSessionMetadata(sessionId, threshold)
+        return formatUnits(units, resolvedMetadata)
     }
 
     suspend fun exportAllSessionsCsv(
-        metadataByUnitId: Map<Long, SessionUnitExportMetadata> = emptyMap(),
+        threshold: Float = SessionClassificationDefaults.DEFAULT_THRESHOLD,
+        metadataByUnitId: Map<Long, SessionUnitExportMetadata>? = null,
     ): String {
         val units = contentUnitRepository.getAllContentUnits()
-        return formatUnits(units, metadataByUnitId)
+        val resolvedMetadata = metadataByUnitId ?: resolveAllSessionsMetadata(threshold)
+        return formatUnits(units, resolvedMetadata)
     }
 
     suspend fun writeSessionCsv(
         sessionId: Long,
         outputStream: OutputStream,
-        metadataByUnitId: Map<Long, SessionUnitExportMetadata> = emptyMap(),
+        threshold: Float = SessionClassificationDefaults.DEFAULT_THRESHOLD,
+        metadataByUnitId: Map<Long, SessionUnitExportMetadata>? = null,
     ): Int {
         val units = contentUnitRepository.getContentUnitsForSession(sessionId)
-        val csv = formatUnits(units, metadataByUnitId)
+        val resolvedMetadata = metadataByUnitId ?: resolveSessionMetadata(sessionId, threshold)
+        val csv = formatUnits(units, resolvedMetadata)
         outputStream.write(csv.toByteArray(Charsets.UTF_8))
         outputStream.flush()
         return units.size
@@ -51,13 +61,32 @@ class SessionCsvExporter(
 
     suspend fun writeAllSessionsCsv(
         outputStream: OutputStream,
-        metadataByUnitId: Map<Long, SessionUnitExportMetadata> = emptyMap(),
+        threshold: Float = SessionClassificationDefaults.DEFAULT_THRESHOLD,
+        metadataByUnitId: Map<Long, SessionUnitExportMetadata>? = null,
     ): Int {
         val units = contentUnitRepository.getAllContentUnits()
-        val csv = formatUnits(units, metadataByUnitId)
+        val resolvedMetadata = metadataByUnitId ?: resolveAllSessionsMetadata(threshold)
+        val csv = formatUnits(units, resolvedMetadata)
         outputStream.write(csv.toByteArray(Charsets.UTF_8))
         outputStream.flush()
         return units.size
+    }
+
+    private suspend fun resolveSessionMetadata(
+        sessionId: Long,
+        threshold: Float,
+    ): Map<Long, SessionUnitExportMetadata> {
+        val repo = classificationRepository ?: return emptyMap()
+        val scores = repo.getLatestScoresForSession(sessionId)
+        return ThresholdEvaluator.buildExportMetadata(scores, threshold)
+    }
+
+    private suspend fun resolveAllSessionsMetadata(
+        threshold: Float,
+    ): Map<Long, SessionUnitExportMetadata> {
+        val repo = classificationRepository ?: return emptyMap()
+        val scores = repo.getLatestScoresForAllSessions()
+        return ThresholdEvaluator.buildExportMetadata(scores, threshold)
     }
 
     companion object {
