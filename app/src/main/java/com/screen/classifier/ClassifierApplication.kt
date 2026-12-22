@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.LocalModelStore
+import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.data.GroundTruthRepository
@@ -67,6 +68,9 @@ class ClassifierApplication : Application() {
     lateinit var classifierManager: ClassifierManager
         private set
 
+    lateinit var classificationPromptRepository: ClassificationPromptRepository
+        private set
+
     override fun onCreate() {
         super.onCreate()
         database = AppDatabase.create(this)
@@ -111,6 +115,7 @@ class ClassifierApplication : Application() {
 
         localModelStore = LocalModelStore(LocalModelStore.defaultDirectory(this))
         classifierManager = ClassifierManager(localModelStore)
+        classificationPromptRepository = ClassificationPromptRepository(database.classificationPromptDao())
     }
 
     companion object {
