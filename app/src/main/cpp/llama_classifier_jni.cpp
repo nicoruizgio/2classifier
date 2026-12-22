@@ -179,8 +179,6 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeLoadModel(
     }
 
     llama_model_params model_params = llama_model_default_params();
-    model_params.use_mmap = true;
-    model_params.use_mlock = false;
 
     llama_model *model = llama_model_load_from_file(model_path.c_str(), model_params);
     if (model == nullptr) {
