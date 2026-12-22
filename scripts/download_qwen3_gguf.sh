@@ -100,9 +100,17 @@ if [[ "${SKIP_DOWNLOAD}" == "false" ]]; then
   fi
 
   if [[ "${PUSH_ADB}" == "true" ]]; then
-    echo "Pushing ${GGUF_FILE} to /sdcard/Download/ via adb..."
-    adb push "${DEST_PATH}" "/sdcard/Download/${GGUF_FILE}"
-    echo "Done. Open the app -> Model tab -> Local LLM -> Import GGUF Model and select ${GGUF_FILE} from Downloads."
+    ADB_BIN="$(command -v adb || true)"
+    if [[ -z "${ADB_BIN}" && -x "${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb" ]]; then
+      ADB_BIN="${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb"
+    fi
+    if [[ -z "${ADB_BIN}" ]]; then
+      echo "Error: adb not found on PATH or in Android SDK platform-tools." >&2
+      exit 1
+    fi
+    echo "Pushing ${GGUF_FILE} to /sdcard/Download/ via ${ADB_BIN}..."
+    "${ADB_BIN}" push "${DEST_PATH}" "/sdcard/Download/${GGUF_FILE}"
+    echo "Done. Open the app -> Model tab -> Local LLM -> Import and select ${GGUF_FILE} from Downloads."
   else
     echo ""
     echo "Next step: transfer ${DEST_PATH} to your Android device's Downloads folder"
