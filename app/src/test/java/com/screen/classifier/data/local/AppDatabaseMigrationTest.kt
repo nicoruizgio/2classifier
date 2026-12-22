@@ -12,7 +12,10 @@ import com.screen.classifier.data.GroundTruthRepository
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
+import com.screen.classifier.domain.ClassifierBackendType
+import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.EvaluationDatasetSourceType
+import com.screen.classifier.domain.LlmParseStatus
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -221,9 +224,14 @@ class AppDatabaseMigrationTest {
             )
         }
 
-        // Open through Room with MIGRATION_5_6, MIGRATION_6_7, and MIGRATION_7_8 (no destructive fallback)
+        // Open through Room with MIGRATION_5_6..MIGRATION_8_9 (no destructive fallback)
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8)
+            .addMigrations(
+                AppDatabase.MIGRATION_5_6,
+                AppDatabase.MIGRATION_6_7,
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9,
+            )
             .allowMainThreadQueries()
             .build()
         migratedDb = db
@@ -476,7 +484,7 @@ class AppDatabaseMigrationTest {
         }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8)
+            .addMigrations(AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9)
             .allowMainThreadQueries()
             .build()
         migratedDb = db
@@ -707,7 +715,7 @@ class AppDatabaseMigrationTest {
         }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_7_8)
+            .addMigrations(AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9)
             .allowMainThreadQueries()
             .build()
         migratedDb = db
@@ -737,5 +745,375 @@ class AppDatabaseMigrationTest {
         assertEquals("Political Binary", loaded!!.name)
         assertEquals("non-political", loaded.negativeClassLabel)
         assertEquals(2, loaded.classes.size)
+    }
+
+    @Test
+    fun migratesFromVersion8To9CreatingInitialOnnxEvaluationRunsAndSupportingLlmRuns() = runTest {
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+            db.execSQL("PRAGMA user_version = 8")
+            db.execSQL(
+                """
+                CREATE TABLE `sessions` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `started_at_millis` INTEGER NOT NULL,
+                    `ended_at_millis` INTEGER
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `content_units` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `content_type` TEXT NOT NULL,
+                    `text` TEXT NOT NULL,
+                    `author_handle` TEXT,
+                    `is_sponsored` INTEGER NOT NULL,
+                    `captured_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_content_units_session_id` ON `content_units` (`session_id`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_datasets` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `source_file_name` TEXT,
+                    `imported_at_millis` INTEGER NOT NULL,
+                    `candidate_labels` TEXT NOT NULL,
+                    `hypothesis_template` TEXT NOT NULL,
+                    `classification_status` TEXT NOT NULL,
+                    `classified_unit_count` INTEGER NOT NULL,
+                    `classified_at_millis` INTEGER,
+                    `last_error` TEXT,
+                    `source_type` TEXT NOT NULL DEFAULT 'CSV'
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_units` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `dataset_id` INTEGER NOT NULL,
+                    `row_index` INTEGER NOT NULL,
+                    `text` TEXT NOT NULL,
+                    `ground_truth_labels` TEXT NOT NULL,
+                    `is_labeled` INTEGER NOT NULL DEFAULT 1,
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_evaluation_units_dataset_id` ON `evaluation_units` (`dataset_id`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_scores` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `dataset_id` INTEGER NOT NULL,
+                    `unit_id` INTEGER NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `probability` REAL NOT NULL,
+                    `scored_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`unit_id`) REFERENCES `evaluation_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_evaluation_scores_dataset_id` ON `evaluation_scores` (`dataset_id`)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX `index_evaluation_scores_unit_id_label` ON `evaluation_scores` (`unit_id`, `label`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `session_classification_runs` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `model_name` TEXT NOT NULL,
+                    `hypothesis_template` TEXT NOT NULL,
+                    `labels` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `processed_units` INTEGER NOT NULL,
+                    `total_units` INTEGER NOT NULL,
+                    `created_at_millis` INTEGER NOT NULL,
+                    `completed_at_millis` INTEGER,
+                    `last_error` TEXT,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_session_classification_runs_session_id` ON `session_classification_runs` (`session_id`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `content_unit_scores` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `run_id` INTEGER NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `content_unit_id` INTEGER NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `probability` REAL NOT NULL,
+                    `scored_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`run_id`) REFERENCES `session_classification_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_content_unit_scores_run_id` ON `content_unit_scores` (`run_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX `index_content_unit_scores_session_id` ON `content_unit_scores` (`session_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX `index_content_unit_scores_content_unit_id` ON `content_unit_scores` (`content_unit_id`)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX `index_content_unit_scores_run_id_content_unit_id_label` ON `content_unit_scores` (`run_id`, `content_unit_id`, `label`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `content_unit_ground_truth` (
+                    `content_unit_id` INTEGER NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `labels` TEXT NOT NULL,
+                    `labeled_at_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`content_unit_id`),
+                    FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_content_unit_ground_truth_session_id` ON `content_unit_ground_truth` (`session_id`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_dataset_sessions` (
+                    `dataset_id` INTEGER NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `added_at_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`dataset_id`, `session_id`),
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_evaluation_dataset_sessions_dataset_id` ON `evaluation_dataset_sessions` (`dataset_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX `index_evaluation_dataset_sessions_session_id` ON `evaluation_dataset_sessions` (`session_id`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_content_unit_scores` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `dataset_id` INTEGER NOT NULL,
+                    `content_unit_id` INTEGER NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `probability` REAL NOT NULL,
+                    `scored_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_evaluation_content_unit_scores_dataset_id` ON `evaluation_content_unit_scores` (`dataset_id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX `index_evaluation_content_unit_scores_content_unit_id` ON `evaluation_content_unit_scores` (`content_unit_id`)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX `index_evaluation_content_unit_scores_dataset_id_content_unit_id_label` ON `evaluation_content_unit_scores` (`dataset_id`, `content_unit_id`, `label`)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `classification_prompts` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `instructions` TEXT NOT NULL,
+                    `negative_class_label` TEXT,
+                    `created_at_millis` INTEGER NOT NULL,
+                    `updated_at_millis` INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `classification_prompt_classes` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `prompt_id` INTEGER NOT NULL,
+                    `sort_order` INTEGER NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `code` TEXT NOT NULL,
+                    FOREIGN KEY(`prompt_id`) REFERENCES `classification_prompts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX `index_classification_prompt_classes_prompt_id` ON `classification_prompt_classes` (`prompt_id`)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX `index_classification_prompt_classes_prompt_id_sort_order` ON `classification_prompt_classes` (`prompt_id`, `sort_order`)",
+            )
+
+            // Pre-existing v8 data:
+            // 1) Classified CSV dataset (#100) with scores
+            db.execSQL(
+                """
+                INSERT INTO `evaluation_datasets`
+                (`id`, `name`, `source_file_name`, `imported_at_millis`, `candidate_labels`, `hypothesis_template`, `classification_status`, `classified_unit_count`, `classified_at_millis`, `last_error`, `source_type`)
+                VALUES (100, 'Classified CSV', 'classified.csv', 1700000010000, 'political', 'This text is about {}.', 'COMPLETED', 2, 1700000050000, NULL, 'CSV')
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "INSERT INTO `evaluation_units` (`id`, `dataset_id`, `row_index`, `text`, `ground_truth_labels`, `is_labeled`) VALUES (201, 100, 0, 'Parliament votes', 'political', 1)",
+            )
+            db.execSQL(
+                "INSERT INTO `evaluation_units` (`id`, `dataset_id`, `row_index`, `text`, `ground_truth_labels`, `is_labeled`) VALUES (202, 100, 1, 'Pasta recipe', '', 1)",
+            )
+            db.execSQL(
+                "INSERT INTO `evaluation_scores` (`id`, `dataset_id`, `unit_id`, `label`, `probability`, `scored_at_millis`) VALUES (301, 100, 201, 'political', 0.92, 1700000049000)",
+            )
+            db.execSQL(
+                "INSERT INTO `evaluation_scores` (`id`, `dataset_id`, `unit_id`, `label`, `probability`, `scored_at_millis`) VALUES (302, 100, 202, 'political', 0.08, 1700000050000)",
+            )
+
+            // 2) Unclassified CSV dataset (#101) — should NOT get a dummy run
+            db.execSQL(
+                """
+                INSERT INTO `evaluation_datasets`
+                (`id`, `name`, `source_file_name`, `imported_at_millis`, `candidate_labels`, `hypothesis_template`, `classification_status`, `classified_unit_count`, `classified_at_millis`, `last_error`, `source_type`)
+                VALUES (101, 'Unclassified CSV', 'empty.csv', 1700000015000, 'political', 'This text is about {}.', 'NOT_CLASSIFIED', 0, NULL, NULL, 'CSV')
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "INSERT INTO `evaluation_units` (`id`, `dataset_id`, `row_index`, `text`, `ground_truth_labels`, `is_labeled`) VALUES (203, 101, 0, 'Unscored row', 'political', 1)",
+            )
+
+            // 3) Classified Session-backed dataset (#102) with live Session & shared ground truth
+            db.execSQL(
+                "INSERT INTO `sessions` (`id`, `started_at_millis`, `ended_at_millis`) VALUES (1, 1700000000000, 1700000060000)",
+            )
+            db.execSQL(
+                "INSERT INTO `content_units` (`id`, `session_id`, `content_type`, `text`, `author_handle`, `is_sponsored`, `captured_at_millis`) VALUES (10, 1, 'FEED_POST', 'Election debate', 'news', 0, 1700000010000)",
+            )
+            db.execSQL(
+                "INSERT INTO `content_unit_ground_truth` (`content_unit_id`, `session_id`, `labels`, `labeled_at_millis`) VALUES (10, 1, 'political', 1700000020000)",
+            )
+            db.execSQL(
+                """
+                INSERT INTO `evaluation_datasets`
+                (`id`, `name`, `source_file_name`, `imported_at_millis`, `candidate_labels`, `hypothesis_template`, `classification_status`, `classified_unit_count`, `classified_at_millis`, `last_error`, `source_type`)
+                VALUES (102, 'Session Eval', NULL, 1700000025000, 'political', 'This text is about {}.', 'COMPLETED', 1, 1700000055000, NULL, 'SESSIONS')
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "INSERT INTO `evaluation_dataset_sessions` (`dataset_id`, `session_id`, `added_at_millis`) VALUES (102, 1, 1700000025000)",
+            )
+            db.execSQL(
+                "INSERT INTO `evaluation_content_unit_scores` (`id`, `dataset_id`, `content_unit_id`, `label`, `probability`, `scored_at_millis`) VALUES (401, 102, 10, 'political', 0.88, 1700000055000)",
+            )
+        }
+
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(AppDatabase.MIGRATION_8_9)
+            .allowMainThreadQueries()
+            .build()
+        migratedDb = db
+
+        val evalRepo = EvaluationDatasetRepository(db.evaluationDatasetDao())
+        val sessionRepo = SessionRepository(db.sessionDao())
+        val contentUnitRepo = ContentUnitRepository(db.contentUnitDao())
+        val gtRepo = GroundTruthRepository(db.contentUnitGroundTruthDao(), contentUnitRepo)
+        val promptRepo = ClassificationPromptRepository(db.classificationPromptDao())
+
+        // 1) Classified CSV dataset migrated into 1 initial ONNX Evaluation Run with scores intact
+        val csvRuns = evalRepo.getRuns(100L)
+        assertEquals(1, csvRuns.size)
+        val csvRun = csvRuns.single()
+        assertEquals(ClassifierBackendType.ONNX, csvRun.backendType)
+        assertEquals(listOf("political"), csvRun.candidateLabels)
+        assertEquals("This text is about {}.", csvRun.hypothesisTemplate)
+        assertEquals(EvaluationClassificationStatus.COMPLETED, csvRun.status)
+        assertEquals(2, csvRun.processedUnits)
+        assertEquals(2, csvRun.totalUnits)
+        assertEquals(1700000050000L, csvRun.completedAtMillis)
+
+        val migratedCsvScores = evalRepo.getScoresForRun(csvRun.id)
+        assertEquals(2, migratedCsvScores.size)
+        assertEquals(0.92f, migratedCsvScores.first { it.unitId == 201L }.probability, 1e-4f)
+        assertEquals(0.08f, migratedCsvScores.first { it.unitId == 202L }.probability, 1e-4f)
+
+        // 2) Unclassified CSV dataset has 0 runs
+        assertTrue(evalRepo.getRuns(101L).isEmpty())
+
+        // 3) Classified Session-backed dataset migrated into 1 initial ONNX run while preserving ADR-0002 invariants
+        val sessionRuns = evalRepo.getRuns(102L)
+        assertEquals(1, sessionRuns.size)
+        val sessionRun = sessionRuns.single()
+        assertEquals(ClassifierBackendType.ONNX, sessionRun.backendType)
+        assertEquals(1, sessionRun.processedUnits)
+        assertEquals(1, sessionRun.totalUnits)
+        val migratedSessionScores = evalRepo.getSessionDatasetScoresForRun(sessionRun.id)
+        assertEquals(1, migratedSessionScores.size)
+        assertEquals(0.88f, migratedSessionScores.single().probability, 1e-4f)
+        assertEquals(listOf(1L), evalRepo.getDatasetSessionIds(102L))
+        assertEquals(listOf("political"), gtRepo.getForSession(1L)[10L]?.labels)
+
+        // 4) New LLM Evaluation Run can be added on top of migrated dataset without overwriting ONNX scores
+        val prompt = promptRepo.createPrompt(
+            ClassificationPromptDraft(
+                name = "Binary Pol",
+                instructions = "Classify political posts.",
+                classes = listOf(
+                    ClassificationPromptClass("political", "1"),
+                    ClassificationPromptClass("non-political", "2"),
+                ),
+                negativeClassLabel = "non-political",
+            ),
+        )
+        val llmRunId = evalRepo.createLlmRun(
+            datasetId = 102L,
+            modelName = "Qwen3-1.7B-Q4_K_M.gguf",
+            prompt = prompt,
+            totalUnits = 1,
+        )
+        evalRepo.recordRunSessionLlmPrediction(
+            runId = llmRunId,
+            datasetId = 102L,
+            contentUnitId = 10L,
+            predictedCode = "1",
+            predictedLabel = "political",
+            rawOutput = "1",
+            parseStatus = LlmParseStatus.VALID,
+            processedUnits = 1,
+        )
+        evalRepo.markRunCompleted(llmRunId, 102L, 1)
+
+        assertEquals(2, evalRepo.getRuns(102L).size)
+        assertEquals(1, evalRepo.getSessionLlmPredictionsForRun(llmRunId).size)
+        assertEquals(1, evalRepo.getSessionDatasetScoresForRun(sessionRun.id).size)
+
+        // Deleting Session-backed dataset cascades runs & predictions, preserves Session & shared ground truth
+        evalRepo.deleteDataset(102L)
+        assertTrue(evalRepo.getRuns(102L).isEmpty())
+        assertTrue(evalRepo.getSessionLlmPredictionsForRun(llmRunId).isEmpty())
+        assertTrue(evalRepo.getSessionDatasetScoresForRun(sessionRun.id).isEmpty())
+        assertEquals(1, sessionRepo.getAllSessions().size)
+        assertEquals(listOf("political"), gtRepo.getForSession(1L)[10L]?.labels)
     }
 }

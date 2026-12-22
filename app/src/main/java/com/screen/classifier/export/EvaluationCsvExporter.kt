@@ -1,10 +1,13 @@
 package com.screen.classifier.export
 
 import com.screen.classifier.data.EvaluationDatasetRepository
+import com.screen.classifier.domain.DiscretePredictedGroundTruthUnit
 import com.screen.classifier.domain.EvaluationDataset
 import com.screen.classifier.domain.EvaluationMetricsCalculator
+import com.screen.classifier.domain.EvaluationRun
 import com.screen.classifier.domain.EvaluationSummaryMetrics
 import com.screen.classifier.domain.EvaluationUnitOutcome
+import com.screen.classifier.domain.LlmParseStatus
 import com.screen.classifier.domain.ScoredGroundTruthUnit
 import java.io.OutputStream
 import java.time.Instant
@@ -21,6 +24,18 @@ data class EvaluationPredictionExportUnit(
     val scoresByLabel: Map<String, Float>,
 )
 
+data class EvaluationLlmPredictionExportUnit(
+    val unitId: Long,
+    val rowIndex: Int,
+    val text: String,
+    val isLabeled: Boolean,
+    val groundTruthLabels: List<String>,
+    val predictedCode: String?,
+    val predictedLabel: String?,
+    val rawOutput: String?,
+    val parseStatus: LlmParseStatus?,
+)
+
 /**
  * Exports an Evaluation Dataset's per-unit predictions/raw scores and summary
  * evaluation metrics (TP/FP/TN/FN, Precision, Recall, F1) to RFC-4180 UTF-8 CSV.
@@ -34,9 +49,37 @@ class EvaluationCsvExporter(
         datasetId: Long,
         threshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
     ): String {
-        val (dataset, units) = loadDatasetAndExportUnits(datasetId)
+        val latestRun = repository.getLatestRun(datasetId)
+        if (latestRun != null) {
+            return exportRunPredictionsCsv(datasetId, latestRun.id, threshold)
+        }
+        val (dataset, units) = loadDatasetAndExportUnits(datasetId, runId = null)
         return formatPredictionsCsv(
             candidateLabels = dataset.candidateLabels,
+            units = units,
+            threshold = threshold,
+        )
+    }
+
+    suspend fun exportRunPredictionsCsv(
+        datasetId: Long,
+        runId: Long,
+        threshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
+    ): String {
+        val run = repository.getRun(runId)
+            ?: throw IllegalArgumentException("Evaluation Run #$runId not found.")
+        if (run.isLlm) {
+            val (_, units) = loadDatasetAndLlmExportUnits(datasetId, runId)
+            return formatLlmPredictionsCsv(
+                candidateLabels = run.effectiveLabels,
+                units = units,
+                negativeClassLabel = run.negativeClassLabel,
+            )
+        }
+        val (dataset, units) = loadDatasetAndExportUnits(datasetId, runId = runId)
+        val labels = run.candidateLabels.ifEmpty { dataset.candidateLabels }
+        return formatPredictionsCsv(
+            candidateLabels = labels,
             units = units,
             threshold = threshold,
         )
@@ -46,8 +89,37 @@ class EvaluationCsvExporter(
         datasetId: Long,
         threshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
     ): String {
-        val (dataset, units) = loadDatasetAndExportUnits(datasetId)
-        val result = evaluateLoadedUnits(dataset, units, threshold)
+        val latestRun = repository.getLatestRun(datasetId)
+        if (latestRun != null) {
+            return exportRunSummaryMetricsCsv(datasetId, latestRun.id, threshold)
+        }
+        val (dataset, units) = loadDatasetAndExportUnits(datasetId, runId = null)
+        val result = evaluateLoadedUnits(dataset.candidateLabels, units, threshold)
+        return formatSummaryMetricsCsv(
+            dataset = dataset,
+            summary = result.summary,
+        )
+    }
+
+    suspend fun exportRunSummaryMetricsCsv(
+        datasetId: Long,
+        runId: Long,
+        threshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
+    ): String {
+        val run = repository.getRun(runId)
+            ?: throw IllegalArgumentException("Evaluation Run #$runId not found.")
+        if (run.isLlm) {
+            val (dataset, units) = loadDatasetAndLlmExportUnits(datasetId, runId)
+            val result = evaluateLoadedLlmUnits(run, units)
+            return formatLlmSummaryMetricsCsv(
+                dataset = dataset,
+                run = run,
+                summary = result.summary,
+            )
+        }
+        val (dataset, units) = loadDatasetAndExportUnits(datasetId, runId = runId)
+        val labels = run.candidateLabels.ifEmpty { dataset.candidateLabels }
+        val result = evaluateLoadedUnits(labels, units, threshold)
         return formatSummaryMetricsCsv(
             dataset = dataset,
             summary = result.summary,
@@ -59,9 +131,44 @@ class EvaluationCsvExporter(
         outputStream: OutputStream,
         threshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
     ): Int {
-        val (dataset, units) = loadDatasetAndExportUnits(datasetId)
+        val latestRun = repository.getLatestRun(datasetId)
+        if (latestRun != null) {
+            return writeRunPredictionsCsv(datasetId, latestRun.id, outputStream, threshold)
+        }
+        val (dataset, units) = loadDatasetAndExportUnits(datasetId, runId = null)
         val csv = formatPredictionsCsv(
             candidateLabels = dataset.candidateLabels,
+            units = units,
+            threshold = threshold,
+        )
+        outputStream.write(csv.toByteArray(Charsets.UTF_8))
+        outputStream.flush()
+        return units.size
+    }
+
+    suspend fun writeRunPredictionsCsv(
+        datasetId: Long,
+        runId: Long,
+        outputStream: OutputStream,
+        threshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
+    ): Int {
+        val run = repository.getRun(runId)
+            ?: throw IllegalArgumentException("Evaluation Run #$runId not found.")
+        if (run.isLlm) {
+            val (_, units) = loadDatasetAndLlmExportUnits(datasetId, runId)
+            val csv = formatLlmPredictionsCsv(
+                candidateLabels = run.effectiveLabels,
+                units = units,
+                negativeClassLabel = run.negativeClassLabel,
+            )
+            outputStream.write(csv.toByteArray(Charsets.UTF_8))
+            outputStream.flush()
+            return units.size
+        }
+        val (dataset, units) = loadDatasetAndExportUnits(datasetId, runId = runId)
+        val labels = run.candidateLabels.ifEmpty { dataset.candidateLabels }
+        val csv = formatPredictionsCsv(
+            candidateLabels = labels,
             units = units,
             threshold = threshold,
         )
@@ -75,8 +182,44 @@ class EvaluationCsvExporter(
         outputStream: OutputStream,
         threshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
     ): Int {
-        val (dataset, units) = loadDatasetAndExportUnits(datasetId)
-        val result = evaluateLoadedUnits(dataset, units, threshold)
+        val latestRun = repository.getLatestRun(datasetId)
+        if (latestRun != null) {
+            return writeRunSummaryMetricsCsv(datasetId, latestRun.id, outputStream, threshold)
+        }
+        val (dataset, units) = loadDatasetAndExportUnits(datasetId, runId = null)
+        val result = evaluateLoadedUnits(dataset.candidateLabels, units, threshold)
+        val csv = formatSummaryMetricsCsv(
+            dataset = dataset,
+            summary = result.summary,
+        )
+        outputStream.write(csv.toByteArray(Charsets.UTF_8))
+        outputStream.flush()
+        return result.summary.perLabel.size
+    }
+
+    suspend fun writeRunSummaryMetricsCsv(
+        datasetId: Long,
+        runId: Long,
+        outputStream: OutputStream,
+        threshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
+    ): Int {
+        val run = repository.getRun(runId)
+            ?: throw IllegalArgumentException("Evaluation Run #$runId not found.")
+        if (run.isLlm) {
+            val (dataset, units) = loadDatasetAndLlmExportUnits(datasetId, runId)
+            val result = evaluateLoadedLlmUnits(run, units)
+            val csv = formatLlmSummaryMetricsCsv(
+                dataset = dataset,
+                run = run,
+                summary = result.summary,
+            )
+            outputStream.write(csv.toByteArray(Charsets.UTF_8))
+            outputStream.flush()
+            return result.summary.perLabel.size
+        }
+        val (dataset, units) = loadDatasetAndExportUnits(datasetId, runId = runId)
+        val labels = run.candidateLabels.ifEmpty { dataset.candidateLabels }
+        val result = evaluateLoadedUnits(labels, units, threshold)
         val csv = formatSummaryMetricsCsv(
             dataset = dataset,
             summary = result.summary,
@@ -88,6 +231,7 @@ class EvaluationCsvExporter(
 
     private suspend fun loadDatasetAndExportUnits(
         datasetId: Long,
+        runId: Long?,
     ): Pair<EvaluationDataset, List<EvaluationPredictionExportUnit>> {
         val dataset = repository.getDataset(datasetId)
             ?: throw IllegalArgumentException("Evaluation Dataset #$datasetId not found.")
@@ -95,7 +239,12 @@ class EvaluationCsvExporter(
         val units = if (dataset.isSessionBacked) {
             val contentUnits = repository.getSessionContentUnits(datasetId)
             val groundTruthByUnitId = repository.getSessionGroundTruth(datasetId)
-            val scoresByUnitId = repository.getSessionDatasetScores(datasetId).groupBy { it.unitId }
+            val scores = if (runId != null) {
+                repository.getSessionDatasetScoresForRun(runId)
+            } else {
+                repository.getSessionDatasetScores(datasetId)
+            }
+            val scoresByUnitId = scores.groupBy { it.unitId }
             contentUnits.mapIndexed { index, unit ->
                 val gt = groundTruthByUnitId[unit.id]
                 val unitScores = scoresByUnitId[unit.id].orEmpty()
@@ -111,7 +260,12 @@ class EvaluationCsvExporter(
             }
         } else {
             val csvUnits = repository.getUnits(datasetId)
-            val scoresByUnitId = repository.getScores(datasetId).groupBy { it.unitId }
+            val scores = if (runId != null) {
+                repository.getScoresForRun(runId)
+            } else {
+                repository.getScores(datasetId)
+            }
+            val scoresByUnitId = scores.groupBy { it.unitId }
             csvUnits.map { unit ->
                 val unitScores = scoresByUnitId[unit.id].orEmpty()
                     .associate { it.label to it.probability }
@@ -129,12 +283,60 @@ class EvaluationCsvExporter(
         return dataset to units
     }
 
+    private suspend fun loadDatasetAndLlmExportUnits(
+        datasetId: Long,
+        runId: Long,
+    ): Pair<EvaluationDataset, List<EvaluationLlmPredictionExportUnit>> {
+        val dataset = repository.getDataset(datasetId)
+            ?: throw IllegalArgumentException("Evaluation Dataset #$datasetId not found.")
+
+        val units = if (dataset.isSessionBacked) {
+            val contentUnits = repository.getSessionContentUnits(datasetId)
+            val groundTruthByUnitId = repository.getSessionGroundTruth(datasetId)
+            val predictionsByUnitId = repository.getSessionLlmPredictionsForRun(runId).associateBy { it.unitId }
+            contentUnits.mapIndexed { index, unit ->
+                val gt = groundTruthByUnitId[unit.id]
+                val prediction = predictionsByUnitId[unit.id]
+                EvaluationLlmPredictionExportUnit(
+                    unitId = unit.id,
+                    rowIndex = index,
+                    text = unit.text,
+                    isLabeled = gt != null,
+                    groundTruthLabels = gt?.labels.orEmpty(),
+                    predictedCode = prediction?.predictedCode,
+                    predictedLabel = prediction?.predictedLabel,
+                    rawOutput = prediction?.rawOutput,
+                    parseStatus = prediction?.parseStatus,
+                )
+            }
+        } else {
+            val csvUnits = repository.getUnits(datasetId)
+            val predictionsByUnitId = repository.getLlmPredictionsForRun(runId).associateBy { it.unitId }
+            csvUnits.map { unit ->
+                val prediction = predictionsByUnitId[unit.id]
+                EvaluationLlmPredictionExportUnit(
+                    unitId = unit.id,
+                    rowIndex = unit.rowIndex,
+                    text = unit.text,
+                    isLabeled = unit.isLabeled,
+                    groundTruthLabels = if (unit.isLabeled) unit.groundTruthLabels else emptyList(),
+                    predictedCode = prediction?.predictedCode,
+                    predictedLabel = prediction?.predictedLabel,
+                    rawOutput = prediction?.rawOutput,
+                    parseStatus = prediction?.parseStatus,
+                )
+            }
+        }
+
+        return dataset to units
+    }
+
     private fun evaluateLoadedUnits(
-        dataset: EvaluationDataset,
+        candidateLabels: List<String>,
         units: List<EvaluationPredictionExportUnit>,
         threshold: Float,
     ) = EvaluationMetricsCalculator.evaluateScoredUnits(
-        candidateLabels = dataset.candidateLabels,
+        candidateLabels = candidateLabels,
         units = units
             .filter { it.isLabeled && it.scoresByLabel.isNotEmpty() }
             .map { unit ->
@@ -149,6 +351,28 @@ class EvaluationCsvExporter(
         threshold = threshold,
     )
 
+    private fun evaluateLoadedLlmUnits(
+        run: EvaluationRun,
+        units: List<EvaluationLlmPredictionExportUnit>,
+    ) = EvaluationMetricsCalculator.evaluateDiscreteUnits(
+        candidateLabels = run.effectiveLabels,
+        units = units
+            .filter { it.isLabeled && it.parseStatus != null }
+            .map { unit ->
+                DiscretePredictedGroundTruthUnit(
+                    unitId = unit.unitId,
+                    rowIndex = unit.rowIndex,
+                    text = unit.text,
+                    groundTruthLabels = unit.groundTruthLabels,
+                    predictedCode = unit.predictedCode,
+                    predictedLabel = unit.predictedLabel,
+                    rawOutput = unit.rawOutput.orEmpty(),
+                    parseStatus = unit.parseStatus!!,
+                )
+            },
+        negativeClassLabel = run.negativeClassLabel,
+    )
+
     companion object {
         const val EXPLICIT_NEGATIVE_TOKEN = "none"
 
@@ -161,6 +385,18 @@ class EvaluationCsvExporter(
             "scores",
             "outcomes",
             "threshold",
+        )
+
+        val LLM_PREDICTIONS_COLUMNS: List<String> = listOf(
+            "unit_id",
+            "row_index",
+            "text",
+            "ground_truth_labels",
+            "predicted_code",
+            "predicted_label",
+            "raw_output",
+            "parse_status",
+            "outcomes",
         )
 
         val SUMMARY_COLUMNS: List<String> = listOf(
@@ -178,6 +414,28 @@ class EvaluationCsvExporter(
             "support",
             "predicted_positives",
             "evaluated_units",
+        )
+
+        val LLM_SUMMARY_COLUMNS: List<String> = listOf(
+            "dataset_id",
+            "dataset_name",
+            "run_id",
+            "backend",
+            "model_name",
+            "prompt_name",
+            "label",
+            "tp",
+            "fp",
+            "tn",
+            "fn",
+            "precision",
+            "recall",
+            "f1",
+            "support",
+            "predicted_count",
+            "evaluated_units",
+            "invalid_outputs",
+            "inference_errors",
         )
 
         private val FILE_TIMESTAMP_FORMATTER: DateTimeFormatter =
@@ -392,6 +650,161 @@ class EvaluationCsvExporter(
                     "",
                     "",
                     summary.evaluatedUnitCount.toString(),
+                )
+                sb.append(macroRow.joinToString(",") { SessionCsvExporter.escapeCsvField(it) })
+                sb.append('\n')
+            }
+
+            return sb.toString()
+        }
+
+        fun formatLlmPredictionsCsv(
+            candidateLabels: List<String>,
+            units: List<EvaluationLlmPredictionExportUnit>,
+            negativeClassLabel: String? = null,
+        ): String {
+            val evaluatedResult = EvaluationMetricsCalculator.evaluateDiscreteUnits(
+                candidateLabels = candidateLabels,
+                units = units
+                    .filter { it.isLabeled && it.parseStatus != null }
+                    .map { unit ->
+                        DiscretePredictedGroundTruthUnit(
+                            unitId = unit.unitId,
+                            rowIndex = unit.rowIndex,
+                            text = unit.text,
+                            groundTruthLabels = unit.groundTruthLabels,
+                            predictedCode = unit.predictedCode,
+                            predictedLabel = unit.predictedLabel,
+                            rawOutput = unit.rawOutput.orEmpty(),
+                            parseStatus = unit.parseStatus!!,
+                        )
+                    },
+                negativeClassLabel = negativeClassLabel,
+            )
+            val outcomesByUnitId: Map<Long, EvaluationUnitOutcome> =
+                evaluatedResult.unitOutcomes.associateBy { it.unitId }
+
+            val sb = StringBuilder()
+            sb.append(LLM_PREDICTIONS_COLUMNS.joinToString(","))
+            sb.append('\n')
+
+            for (unit in units) {
+                val groundTruth = formatGroundTruthColumn(
+                    isLabeled = unit.isLabeled,
+                    groundTruthLabels = unit.groundTruthLabels,
+                )
+                val outcomes = outcomesByUnitId[unit.unitId]
+                    ?.outcomesByLabel
+                    ?.entries
+                    ?.sortedBy { it.key }
+                    ?.joinToString(";") { (label, outcome) ->
+                        "$label=${outcome.shortCode}"
+                    }
+                    .orEmpty()
+
+                val row = listOf(
+                    unit.unitId.toString(),
+                    unit.rowIndex.toString(),
+                    unit.text,
+                    groundTruth,
+                    unit.predictedCode.orEmpty(),
+                    unit.predictedLabel.orEmpty(),
+                    unit.rawOutput.orEmpty(),
+                    unit.parseStatus?.name.orEmpty(),
+                    outcomes,
+                )
+                sb.append(row.joinToString(",") { SessionCsvExporter.escapeCsvField(it) })
+                sb.append('\n')
+            }
+
+            return sb.toString()
+        }
+
+        fun formatLlmSummaryMetricsCsv(
+            dataset: EvaluationDataset,
+            run: EvaluationRun,
+            summary: EvaluationSummaryMetrics,
+        ): String {
+            val sb = StringBuilder()
+            sb.append(LLM_SUMMARY_COLUMNS.joinToString(","))
+            sb.append('\n')
+
+            val backend = run.backendType.name
+            val promptName = run.promptName.orEmpty()
+            val invalidStr = summary.invalidOutputCount.toString()
+            val errorStr = summary.inferenceErrorCount.toString()
+
+            for (metric in summary.perLabel) {
+                val row = listOf(
+                    dataset.id.toString(),
+                    dataset.name,
+                    run.id.toString(),
+                    backend,
+                    run.modelName,
+                    promptName,
+                    metric.label,
+                    metric.tp.toString(),
+                    metric.fp.toString(),
+                    metric.tn.toString(),
+                    metric.fn.toString(),
+                    String.format(Locale.US, "%.4f", metric.precision),
+                    String.format(Locale.US, "%.4f", metric.recall),
+                    String.format(Locale.US, "%.4f", metric.f1),
+                    metric.support.toString(),
+                    metric.predictedPositiveCount.toString(),
+                    metric.totalEvaluated.toString(),
+                    invalidStr,
+                    errorStr,
+                )
+                sb.append(row.joinToString(",") { SessionCsvExporter.escapeCsvField(it) })
+                sb.append('\n')
+            }
+
+            if (summary.perLabel.size > 1) {
+                val microRow = listOf(
+                    dataset.id.toString(),
+                    dataset.name,
+                    run.id.toString(),
+                    backend,
+                    run.modelName,
+                    promptName,
+                    "MICRO_AVG",
+                    summary.microTp.toString(),
+                    summary.microFp.toString(),
+                    summary.microTn.toString(),
+                    summary.microFn.toString(),
+                    String.format(Locale.US, "%.4f", summary.microPrecision),
+                    String.format(Locale.US, "%.4f", summary.microRecall),
+                    String.format(Locale.US, "%.4f", summary.microF1),
+                    (summary.microTp + summary.microFn).toString(),
+                    (summary.microTp + summary.microFp).toString(),
+                    summary.evaluatedUnitCount.toString(),
+                    invalidStr,
+                    errorStr,
+                )
+                sb.append(microRow.joinToString(",") { SessionCsvExporter.escapeCsvField(it) })
+                sb.append('\n')
+
+                val macroRow = listOf(
+                    dataset.id.toString(),
+                    dataset.name,
+                    run.id.toString(),
+                    backend,
+                    run.modelName,
+                    promptName,
+                    "MACRO_AVG",
+                    "",
+                    "",
+                    "",
+                    "",
+                    String.format(Locale.US, "%.4f", summary.macroPrecision),
+                    String.format(Locale.US, "%.4f", summary.macroRecall),
+                    String.format(Locale.US, "%.4f", summary.macroF1),
+                    "",
+                    "",
+                    summary.evaluatedUnitCount.toString(),
+                    invalidStr,
+                    errorStr,
                 )
                 sb.append(macroRow.joinToString(",") { SessionCsvExporter.escapeCsvField(it) })
                 sb.append('\n')

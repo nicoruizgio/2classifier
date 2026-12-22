@@ -96,7 +96,10 @@ class EvaluationClassificationRunner(
             ?.takeIf { it.isNotEmpty() }
             ?: dataset.hypothesisTemplate
 
-        repository.beginClassificationRun(datasetId)
+        val runId = repository.beginClassificationRun(
+            datasetId = datasetId,
+            hypothesisTemplateOverride = hypothesisTemplate,
+        )
         onProgress(0, units.size)
 
         var completedCount = 0
@@ -110,9 +113,10 @@ class EvaluationClassificationRunner(
                     val message = error.message?.takeIf { it.isNotBlank() }
                         ?: "Classification failed (${error.javaClass.simpleName})"
                     withContext(NonCancellable) {
-                        repository.markFailed(
+                        repository.markRunFailed(
+                            runId = runId,
                             datasetId = datasetId,
-                            classifiedUnitCount = completedCount,
+                            processedUnits = completedCount,
                             errorMessage = message,
                         )
                     }
@@ -128,28 +132,31 @@ class EvaluationClassificationRunner(
 
                 completedCount++
                 if (dataset.isSessionBacked) {
-                    repository.recordSessionUnitScores(
+                    repository.recordRunSessionUnitScores(
+                        runId = runId,
                         datasetId = datasetId,
                         contentUnitId = unit.id,
                         scores = classification.scores,
-                        completedUnitsCount = completedCount,
+                        processedUnits = completedCount,
                         scoredAtMillis = clock.nowMillis(),
                     )
                 } else {
-                    repository.recordUnitScores(
+                    repository.recordRunUnitScores(
+                        runId = runId,
                         datasetId = datasetId,
                         unitId = unit.id,
                         scores = classification.scores,
-                        completedUnitsCount = completedCount,
+                        processedUnits = completedCount,
                         scoredAtMillis = clock.nowMillis(),
                     )
                 }
                 onProgress(completedCount, units.size)
             }
 
-            repository.markCompleted(
+            repository.markRunCompleted(
+                runId = runId,
                 datasetId = datasetId,
-                classifiedUnitCount = completedCount,
+                processedUnits = completedCount,
                 completedAtMillis = clock.nowMillis(),
             )
             return EvaluationRunOutcome.Completed(
@@ -159,9 +166,10 @@ class EvaluationClassificationRunner(
             )
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
-                repository.markCancelled(
+                repository.markRunCancelled(
+                    runId = runId,
                     datasetId = datasetId,
-                    classifiedUnitCount = completedCount,
+                    processedUnits = completedCount,
                 )
             }
             throw cancelled

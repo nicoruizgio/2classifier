@@ -169,4 +169,47 @@ class EvaluationCsvParserTest {
         val failure = badResult as EvaluationCsvParseResult.Failure
         assertEquals(4, failure.details.size)
     }
+
+    @Test
+    fun parsesMultiClassSingleLabelStringsAndCanonicalizesCase() {
+        val csv = """
+            text,labels
+            "Parliament passes new tax law.",political
+            "Flash sale: 40% off shoes today!",commercial
+            "Weekend hike with my dog.",personal
+            "Senate debates climate bill.","Political"
+            "Local boutique grand opening.", COMMERCIAL 
+        """.trimIndent()
+
+        val result = EvaluationCsvParser.parse(csv)
+        assertTrue(result is EvaluationCsvParseResult.Success)
+        val dataset = (result as EvaluationCsvParseResult.Success).dataset
+
+        assertEquals(listOf("political", "commercial", "personal"), dataset.candidateLabels)
+        assertEquals(5, dataset.units.size)
+        assertEquals(listOf("political"), dataset.units[0].groundTruthLabels)
+        assertEquals(listOf("commercial"), dataset.units[1].groundTruthLabels)
+        assertEquals(listOf("personal"), dataset.units[2].groundTruthLabels)
+        assertEquals(listOf("political"), dataset.units[3].groundTruthLabels)
+        assertEquals(listOf("commercial"), dataset.units[4].groundTruthLabels)
+    }
+
+    @Test
+    fun parsesMultiClassCsvWithEmptyNegativeRowsCleanly() {
+        val csv = """
+            text,labels
+            "City council approves transit funding.",political
+            "Buy two get one free!",commercial
+            "Random uncategorized meme.",
+            "Dinner with family.",personal
+        """.trimIndent()
+
+        val result = EvaluationCsvParser.parse(csv)
+        assertTrue(result is EvaluationCsvParseResult.Success)
+        val dataset = (result as EvaluationCsvParseResult.Success).dataset
+
+        assertEquals(listOf("political", "commercial", "personal"), dataset.candidateLabels)
+        assertEquals(4, dataset.units.size)
+        assertEquals(emptyList<String>(), dataset.units[2].groundTruthLabels)
+    }
 }

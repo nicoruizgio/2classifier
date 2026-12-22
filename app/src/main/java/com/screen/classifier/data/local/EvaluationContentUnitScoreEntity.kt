@@ -11,6 +11,12 @@ import com.screen.classifier.domain.EvaluationScore
     tableName = "evaluation_content_unit_scores",
     foreignKeys = [
         ForeignKey(
+            entity = EvaluationRunEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["run_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
             entity = EvaluationDatasetEntity::class,
             parentColumns = ["id"],
             childColumns = ["dataset_id"],
@@ -24,14 +30,17 @@ import com.screen.classifier.domain.EvaluationScore
         ),
     ],
     indices = [
+        Index(value = ["run_id"]),
         Index(value = ["dataset_id"]),
         Index(value = ["content_unit_id"]),
-        Index(value = ["dataset_id", "content_unit_id", "label"], unique = true),
+        Index(value = ["run_id", "content_unit_id", "label"], unique = true),
     ],
 )
 data class EvaluationContentUnitScoreEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
+    @ColumnInfo(name = "run_id")
+    val runId: Long,
     @ColumnInfo(name = "dataset_id")
     val datasetId: Long,
     @ColumnInfo(name = "content_unit_id")
@@ -45,6 +54,7 @@ data class EvaluationContentUnitScoreEntity(
 ) {
     fun toDomain(): EvaluationScore = EvaluationScore(
         id = id,
+        runId = runId,
         datasetId = datasetId,
         unitId = contentUnitId,
         label = label,

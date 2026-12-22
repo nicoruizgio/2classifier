@@ -63,6 +63,7 @@ data class EvaluationUnit(
 
 data class EvaluationScore(
     val id: Long,
+    val runId: Long = 0,
     val datasetId: Long,
     val unitId: Long,
     val label: String,
