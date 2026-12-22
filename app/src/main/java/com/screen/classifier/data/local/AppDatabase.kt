@@ -16,8 +16,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         EvaluationScoreEntity::class,
         SessionClassificationRunEntity::class,
         ContentUnitScoreEntity::class,
+        ContentUnitGroundTruthEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -29,6 +30,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun evaluationDatasetDao(): EvaluationDatasetDao
 
     abstract fun sessionClassificationDao(): SessionClassificationDao
+
+    abstract fun contentUnitGroundTruthDao(): ContentUnitGroundTruthDao
 
     companion object {
         private const val DATABASE_NAME = "instagram_classifier.db"
@@ -165,13 +168,34 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `content_unit_ground_truth` (
+                        `content_unit_id` INTEGER NOT NULL,
+                        `session_id` INTEGER NOT NULL,
+                        `labels` TEXT NOT NULL,
+                        `labeled_at_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`content_unit_id`),
+                        FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_content_unit_ground_truth_session_id` ON `content_unit_ground_truth` (`session_id`)",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
         }
     }

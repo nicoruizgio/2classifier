@@ -1,8 +1,10 @@
 package com.screen.classifier.export
 
 import com.screen.classifier.data.ContentUnitRepository
+import com.screen.classifier.data.GroundTruthRepository
 import com.screen.classifier.data.SessionClassificationRepository
 import com.screen.classifier.domain.ContentUnit
+import com.screen.classifier.domain.ContentUnitGroundTruth
 import com.screen.classifier.domain.SessionClassificationDefaults
 import com.screen.classifier.domain.ThresholdEvaluator
 import java.io.OutputStream
@@ -15,6 +17,7 @@ data class SessionUnitExportMetadata(
     val predictedLabels: List<String> = emptyList(),
     val labelScores: Map<String, Float> = emptyMap(),
     val groundTruthLabels: List<String> = emptyList(),
+    val hasExplicitGroundTruth: Boolean = false,
 )
 
 /**
@@ -24,6 +27,7 @@ data class SessionUnitExportMetadata(
 class SessionCsvExporter(
     private val contentUnitRepository: ContentUnitRepository,
     private val classificationRepository: SessionClassificationRepository? = null,
+    private val groundTruthRepository: GroundTruthRepository? = null,
 ) {
 
     suspend fun exportSessionCsv(
@@ -76,17 +80,37 @@ class SessionCsvExporter(
         sessionId: Long,
         threshold: Float,
     ): Map<Long, SessionUnitExportMetadata> {
-        val repo = classificationRepository ?: return emptyMap()
-        val scores = repo.getLatestScoresForSession(sessionId)
-        return ThresholdEvaluator.buildExportMetadata(scores, threshold)
+        val scoreMeta = classificationRepository
+            ?.let { ThresholdEvaluator.buildExportMetadata(it.getLatestScoresForSession(sessionId), threshold) }
+            .orEmpty()
+        val groundTruth = groundTruthRepository?.getForSession(sessionId).orEmpty()
+        return mergeMetadata(scoreMeta, groundTruth)
     }
 
     private suspend fun resolveAllSessionsMetadata(
         threshold: Float,
     ): Map<Long, SessionUnitExportMetadata> {
-        val repo = classificationRepository ?: return emptyMap()
-        val scores = repo.getLatestScoresForAllSessions()
-        return ThresholdEvaluator.buildExportMetadata(scores, threshold)
+        val scoreMeta = classificationRepository
+            ?.let { ThresholdEvaluator.buildExportMetadata(it.getLatestScoresForAllSessions(), threshold) }
+            .orEmpty()
+        val groundTruth = groundTruthRepository?.getAll().orEmpty()
+        return mergeMetadata(scoreMeta, groundTruth)
+    }
+
+    private fun mergeMetadata(
+        scoreMeta: Map<Long, SessionUnitExportMetadata>,
+        groundTruthByUnitId: Map<Long, ContentUnitGroundTruth>,
+    ): Map<Long, SessionUnitExportMetadata> {
+        if (groundTruthByUnitId.isEmpty()) return scoreMeta
+        val merged = LinkedHashMap<Long, SessionUnitExportMetadata>(scoreMeta)
+        groundTruthByUnitId.forEach { (unitId, gt) ->
+            val existing = merged[unitId] ?: SessionUnitExportMetadata()
+            merged[unitId] = existing.copy(
+                groundTruthLabels = gt.labels,
+                hasExplicitGroundTruth = true,
+            )
+        }
+        return merged
     }
 
     companion object {
@@ -141,10 +165,14 @@ class SessionCsvExporter(
                     .joinToString(";") { (label, prob) ->
                         String.format(Locale.US, "%s=%.4f", label, prob)
                     }
-                val groundTruth = meta?.groundTruthLabels.orEmpty()
+                val cleanedGt = meta?.groundTruthLabels.orEmpty()
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }
-                    .joinToString(";")
+                val groundTruth = when {
+                    cleanedGt.isNotEmpty() -> cleanedGt.joinToString(";")
+                    meta?.hasExplicitGroundTruth == true -> "none"
+                    else -> ""
+                }
 
                 val row = listOf(
                     unit.id.toString(),

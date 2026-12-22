@@ -6,6 +6,7 @@ import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.LocalModelStore
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
+import com.screen.classifier.data.GroundTruthRepository
 import com.screen.classifier.data.SessionClassificationRepository
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.data.local.AppDatabase
@@ -31,6 +32,9 @@ class ClassifierApplication : Application() {
         private set
 
     lateinit var sessionClassificationRepository: SessionClassificationRepository
+        private set
+
+    lateinit var groundTruthRepository: GroundTruthRepository
         private set
 
     lateinit var sessionClassificationScheduler: SessionClassificationWorkScheduler
@@ -69,6 +73,10 @@ class ClassifierApplication : Application() {
         sessionRepository = SessionRepository(database.sessionDao())
         contentUnitRepository = ContentUnitRepository(database.contentUnitDao())
         sessionClassificationRepository = SessionClassificationRepository(database.sessionClassificationDao())
+        groundTruthRepository = GroundTruthRepository(
+            groundTruthDao = database.contentUnitGroundTruthDao(),
+            contentUnitRepository = contentUnitRepository,
+        )
         sessionClassificationScheduler = WorkManagerSessionClassificationScheduler(
             context = this,
             contentUnitRepository = contentUnitRepository,
@@ -77,6 +85,7 @@ class ClassifierApplication : Application() {
         sessionCsvExporter = SessionCsvExporter(
             contentUnitRepository = contentUnitRepository,
             classificationRepository = sessionClassificationRepository,
+            groundTruthRepository = groundTruthRepository,
         )
         evaluationDatasetRepository = EvaluationDatasetRepository(database.evaluationDatasetDao())
         evaluationCsvExporter = EvaluationCsvExporter(evaluationDatasetRepository)

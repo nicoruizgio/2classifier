@@ -118,7 +118,7 @@ fun EvaluationDatasetDetailScreen(
 
     if (activeDrillDown != null) {
         ErrorDrillDownView(
-            dataset = dataset,
+            sourceName = dataset.name,
             drillDown = activeDrillDown,
             threshold = uiState.confidenceThreshold,
             availableLabels = uiState.summary?.perLabel?.map { it.label } ?: dataset.candidateLabels,
@@ -514,7 +514,7 @@ private fun AggregateMetricsSummaryCard(
 }
 
 @Composable
-private fun LabelMetricsCard(
+internal fun LabelMetricsCard(
     metric: LabelEvaluationMetrics,
     onTapFalsePositives: () -> Unit,
     onTapFalseNegatives: () -> Unit,
@@ -819,8 +819,8 @@ private fun EvaluationExportCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ErrorDrillDownView(
-    dataset: EvaluationDataset,
+internal fun ErrorDrillDownView(
+    sourceName: String,
     drillDown: ErrorDrillDownState,
     threshold: Float,
     availableLabels: List<String>,
@@ -857,7 +857,7 @@ private fun ErrorDrillDownView(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "${dataset.name} · ${drillDown.selectedLabel ?: "All labels"}",
+                        text = "$sourceName · ${drillDown.selectedLabel ?: "All labels"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
