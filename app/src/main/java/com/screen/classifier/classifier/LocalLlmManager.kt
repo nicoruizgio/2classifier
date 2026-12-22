@@ -76,6 +76,33 @@ class LocalLlmManager(
         loadModelUnlocked()
     }
 
+    suspend fun ensureModelLoaded(): Result<LocalLlmStatus.Loaded> = mutex.withLock {
+        val existing = activeEngine
+        if (existing != null) {
+            return@withLock Result.success(
+                LocalLlmStatus.Loaded(
+                    modelName = existing.modelName,
+                    contextSize = existing.contextSize,
+                ),
+            )
+        }
+        val loadResult = loadModelUnlocked()
+        if (loadResult.isFailure) {
+            Result.failure(
+                loadResult.exceptionOrNull()
+                    ?: IllegalStateException("Failed to load local LLM model."),
+            )
+        } else {
+            val loaded = activeEngine!!
+            Result.success(
+                LocalLlmStatus.Loaded(
+                    modelName = loaded.modelName,
+                    contextSize = loaded.contextSize,
+                ),
+            )
+        }
+    }
+
     suspend fun unloadModel() {
         mutex.withLock {
             closeActiveUnlocked()

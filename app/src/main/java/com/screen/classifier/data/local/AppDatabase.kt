@@ -18,6 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         EvaluationLlmPredictionEntity::class,
         SessionClassificationRunEntity::class,
         ContentUnitScoreEntity::class,
+        ContentUnitLlmPredictionEntity::class,
         ContentUnitGroundTruthEntity::class,
         EvaluationDatasetSessionEntity::class,
         EvaluationContentUnitScoreEntity::class,
@@ -25,7 +26,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ClassificationPromptEntity::class,
         ClassificationPromptClassEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -520,6 +521,60 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10: Migration = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `session_classification_runs` ADD COLUMN `backend_type` TEXT NOT NULL DEFAULT 'ONNX'",
+                )
+                db.execSQL(
+                    "ALTER TABLE `session_classification_runs` ADD COLUMN `prompt_id` INTEGER",
+                )
+                db.execSQL(
+                    "ALTER TABLE `session_classification_runs` ADD COLUMN `prompt_name` TEXT",
+                )
+                db.execSQL(
+                    "ALTER TABLE `session_classification_runs` ADD COLUMN `prompt_instructions` TEXT",
+                )
+                db.execSQL(
+                    "ALTER TABLE `session_classification_runs` ADD COLUMN `prompt_classes_encoded` TEXT NOT NULL DEFAULT ''",
+                )
+                db.execSQL(
+                    "ALTER TABLE `session_classification_runs` ADD COLUMN `negative_class_label` TEXT",
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `content_unit_llm_predictions` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `run_id` INTEGER NOT NULL,
+                        `session_id` INTEGER NOT NULL,
+                        `content_unit_id` INTEGER NOT NULL,
+                        `predicted_code` TEXT,
+                        `predicted_label` TEXT,
+                        `raw_output` TEXT NOT NULL,
+                        `parse_status` TEXT NOT NULL,
+                        `scored_at_millis` INTEGER NOT NULL,
+                        FOREIGN KEY(`run_id`) REFERENCES `session_classification_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_content_unit_llm_predictions_run_id` ON `content_unit_llm_predictions` (`run_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_content_unit_llm_predictions_session_id` ON `content_unit_llm_predictions` (`session_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_content_unit_llm_predictions_content_unit_id` ON `content_unit_llm_predictions` (`content_unit_id`)",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_content_unit_llm_predictions_run_id_content_unit_id` ON `content_unit_llm_predictions` (`run_id`, `content_unit_id`)",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -535,6 +590,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
+                    MIGRATION_9_10,
                 )
                 .build()
         }

@@ -9,6 +9,7 @@ import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.data.GroundTruthRepository
+import com.screen.classifier.data.SessionClassificationRepository
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
@@ -16,6 +17,7 @@ import com.screen.classifier.domain.ClassifierBackendType
 import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.EvaluationDatasetSourceType
 import com.screen.classifier.domain.LlmParseStatus
+import com.screen.classifier.domain.SessionClassificationStatus
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -224,13 +226,14 @@ class AppDatabaseMigrationTest {
             )
         }
 
-        // Open through Room with MIGRATION_5_6..MIGRATION_8_9 (no destructive fallback)
+        // Open through Room with MIGRATION_5_6..MIGRATION_9_10 (no destructive fallback)
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
                 AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10,
             )
             .allowMainThreadQueries()
             .build()
@@ -484,7 +487,12 @@ class AppDatabaseMigrationTest {
         }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9)
+            .addMigrations(
+                AppDatabase.MIGRATION_6_7,
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10,
+            )
             .allowMainThreadQueries()
             .build()
         migratedDb = db
@@ -715,7 +723,11 @@ class AppDatabaseMigrationTest {
         }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9)
+            .addMigrations(
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10,
+            )
             .allowMainThreadQueries()
             .build()
         migratedDb = db
@@ -1030,7 +1042,7 @@ class AppDatabaseMigrationTest {
         }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_8_9)
+            .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
             .allowMainThreadQueries()
             .build()
         migratedDb = db
@@ -1115,5 +1127,371 @@ class AppDatabaseMigrationTest {
         assertTrue(evalRepo.getSessionDatasetScoresForRun(sessionRun.id).isEmpty())
         assertEquals(1, sessionRepo.getAllSessions().size)
         assertEquals(listOf("political"), gtRepo.getForSession(1L)[10L]?.labels)
+    }
+
+    @Test
+    fun migratesFromVersion9To10PreservingOnnxSessionRunsAndSupportingLlmPredictions() = runTest {
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+
+        // Create a real v9 SQLite database by running v8 -> v9 schema setup directly.
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+            db.execSQL("PRAGMA user_version = 9")
+            db.execSQL(
+                """
+                CREATE TABLE `sessions` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `started_at_millis` INTEGER NOT NULL,
+                    `ended_at_millis` INTEGER
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `content_units` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `content_type` TEXT NOT NULL,
+                    `text` TEXT NOT NULL,
+                    `author_handle` TEXT,
+                    `is_sponsored` INTEGER NOT NULL,
+                    `captured_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX `index_content_units_session_id` ON `content_units` (`session_id`)")
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_datasets` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `source_file_name` TEXT,
+                    `imported_at_millis` INTEGER NOT NULL,
+                    `candidate_labels` TEXT NOT NULL,
+                    `hypothesis_template` TEXT NOT NULL,
+                    `classification_status` TEXT NOT NULL,
+                    `classified_unit_count` INTEGER NOT NULL,
+                    `classified_at_millis` INTEGER,
+                    `last_error` TEXT,
+                    `source_type` TEXT NOT NULL DEFAULT 'CSV'
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_units` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `dataset_id` INTEGER NOT NULL,
+                    `row_index` INTEGER NOT NULL,
+                    `text` TEXT NOT NULL,
+                    `ground_truth_labels` TEXT NOT NULL,
+                    `is_labeled` INTEGER NOT NULL DEFAULT 1,
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX `index_evaluation_units_dataset_id` ON `evaluation_units` (`dataset_id`)")
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_runs` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `dataset_id` INTEGER NOT NULL,
+                    `backend_type` TEXT NOT NULL,
+                    `model_name` TEXT NOT NULL,
+                    `candidate_labels` TEXT NOT NULL,
+                    `hypothesis_template` TEXT,
+                    `prompt_id` INTEGER,
+                    `prompt_name` TEXT,
+                    `prompt_instructions` TEXT,
+                    `prompt_classes_encoded` TEXT NOT NULL,
+                    `negative_class_label` TEXT,
+                    `status` TEXT NOT NULL,
+                    `processed_units` INTEGER NOT NULL,
+                    `total_units` INTEGER NOT NULL,
+                    `created_at_millis` INTEGER NOT NULL,
+                    `completed_at_millis` INTEGER,
+                    `last_error` TEXT,
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX `index_evaluation_runs_dataset_id` ON `evaluation_runs` (`dataset_id`)")
+            db.execSQL("CREATE INDEX `index_evaluation_runs_dataset_id_created_at_millis` ON `evaluation_runs` (`dataset_id`, `created_at_millis`)")
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_scores` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `run_id` INTEGER NOT NULL,
+                    `dataset_id` INTEGER NOT NULL,
+                    `unit_id` INTEGER NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `probability` REAL NOT NULL,
+                    `scored_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`run_id`) REFERENCES `evaluation_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`unit_id`) REFERENCES `evaluation_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX `index_evaluation_scores_run_id` ON `evaluation_scores` (`run_id`)")
+            db.execSQL("CREATE INDEX `index_evaluation_scores_dataset_id` ON `evaluation_scores` (`dataset_id`)")
+            db.execSQL("CREATE INDEX `index_evaluation_scores_unit_id` ON `evaluation_scores` (`unit_id`)")
+            db.execSQL("CREATE UNIQUE INDEX `index_evaluation_scores_run_id_unit_id_label` ON `evaluation_scores` (`run_id`, `unit_id`, `label`)")
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_llm_predictions` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `run_id` INTEGER NOT NULL,
+                    `dataset_id` INTEGER NOT NULL,
+                    `unit_id` INTEGER NOT NULL,
+                    `predicted_code` TEXT,
+                    `predicted_label` TEXT,
+                    `raw_output` TEXT NOT NULL,
+                    `parse_status` TEXT NOT NULL,
+                    `scored_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`run_id`) REFERENCES `evaluation_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`unit_id`) REFERENCES `evaluation_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX `index_evaluation_llm_predictions_run_id` ON `evaluation_llm_predictions` (`run_id`)")
+            db.execSQL("CREATE INDEX `index_evaluation_llm_predictions_dataset_id` ON `evaluation_llm_predictions` (`dataset_id`)")
+            db.execSQL("CREATE INDEX `index_evaluation_llm_predictions_unit_id` ON `evaluation_llm_predictions` (`unit_id`)")
+            db.execSQL("CREATE UNIQUE INDEX `index_evaluation_llm_predictions_run_id_unit_id` ON `evaluation_llm_predictions` (`run_id`, `unit_id`)")
+            db.execSQL(
+                """
+                CREATE TABLE `session_classification_runs` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `model_name` TEXT NOT NULL,
+                    `hypothesis_template` TEXT NOT NULL,
+                    `labels` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `processed_units` INTEGER NOT NULL,
+                    `total_units` INTEGER NOT NULL,
+                    `created_at_millis` INTEGER NOT NULL,
+                    `completed_at_millis` INTEGER,
+                    `last_error` TEXT,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX `index_session_classification_runs_session_id` ON `session_classification_runs` (`session_id`)")
+            db.execSQL(
+                """
+                CREATE TABLE `content_unit_scores` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `run_id` INTEGER NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `content_unit_id` INTEGER NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `probability` REAL NOT NULL,
+                    `scored_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`run_id`) REFERENCES `session_classification_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX `index_content_unit_scores_run_id` ON `content_unit_scores` (`run_id`)")
+            db.execSQL("CREATE INDEX `index_content_unit_scores_session_id` ON `content_unit_scores` (`session_id`)")
+            db.execSQL("CREATE INDEX `index_content_unit_scores_content_unit_id` ON `content_unit_scores` (`content_unit_id`)")
+            db.execSQL("CREATE UNIQUE INDEX `index_content_unit_scores_run_id_content_unit_id_label` ON `content_unit_scores` (`run_id`, `content_unit_id`, `label`)")
+            db.execSQL(
+                """
+                CREATE TABLE `content_unit_ground_truth` (
+                    `content_unit_id` INTEGER NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `labels` TEXT NOT NULL,
+                    `labeled_at_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`content_unit_id`),
+                    FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX `index_content_unit_ground_truth_session_id` ON `content_unit_ground_truth` (`session_id`)")
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_dataset_sessions` (
+                    `dataset_id` INTEGER NOT NULL,
+                    `session_id` INTEGER NOT NULL,
+                    `added_at_millis` INTEGER NOT NULL,
+                    PRIMARY KEY(`dataset_id`, `session_id`),
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`session_id`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX `index_evaluation_dataset_sessions_dataset_id` ON `evaluation_dataset_sessions` (`dataset_id`)")
+            db.execSQL("CREATE INDEX `index_evaluation_dataset_sessions_session_id` ON `evaluation_dataset_sessions` (`session_id`)")
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_content_unit_scores` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `run_id` INTEGER NOT NULL,
+                    `dataset_id` INTEGER NOT NULL,
+                    `content_unit_id` INTEGER NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `probability` REAL NOT NULL,
+                    `scored_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`run_id`) REFERENCES `evaluation_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX `index_evaluation_content_unit_scores_run_id` ON `evaluation_content_unit_scores` (`run_id`)")
+            db.execSQL("CREATE INDEX `index_evaluation_content_unit_scores_dataset_id` ON `evaluation_content_unit_scores` (`dataset_id`)")
+            db.execSQL("CREATE INDEX `index_evaluation_content_unit_scores_content_unit_id` ON `evaluation_content_unit_scores` (`content_unit_id`)")
+            db.execSQL("CREATE UNIQUE INDEX `index_evaluation_content_unit_scores_run_id_content_unit_id_label` ON `evaluation_content_unit_scores` (`run_id`, `content_unit_id`, `label`)")
+            db.execSQL(
+                """
+                CREATE TABLE `evaluation_content_unit_llm_predictions` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `run_id` INTEGER NOT NULL,
+                    `dataset_id` INTEGER NOT NULL,
+                    `content_unit_id` INTEGER NOT NULL,
+                    `predicted_code` TEXT,
+                    `predicted_label` TEXT,
+                    `raw_output` TEXT NOT NULL,
+                    `parse_status` TEXT NOT NULL,
+                    `scored_at_millis` INTEGER NOT NULL,
+                    FOREIGN KEY(`run_id`) REFERENCES `evaluation_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`content_unit_id`) REFERENCES `content_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX `index_evaluation_content_unit_llm_predictions_run_id` ON `evaluation_content_unit_llm_predictions` (`run_id`)")
+            db.execSQL("CREATE INDEX `index_evaluation_content_unit_llm_predictions_dataset_id` ON `evaluation_content_unit_llm_predictions` (`dataset_id`)")
+            db.execSQL("CREATE INDEX `index_evaluation_content_unit_llm_predictions_content_unit_id` ON `evaluation_content_unit_llm_predictions` (`content_unit_id`)")
+            db.execSQL("CREATE UNIQUE INDEX `index_evaluation_content_unit_llm_predictions_run_id_content_unit_id` ON `evaluation_content_unit_llm_predictions` (`run_id`, `content_unit_id`)")
+            db.execSQL(
+                """
+                CREATE TABLE `classification_prompts` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `instructions` TEXT NOT NULL,
+                    `negative_class_label` TEXT,
+                    `created_at_millis` INTEGER NOT NULL,
+                    `updated_at_millis` INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE TABLE `classification_prompt_classes` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `prompt_id` INTEGER NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `code` TEXT NOT NULL,
+                    `sort_order` INTEGER NOT NULL,
+                    FOREIGN KEY(`prompt_id`) REFERENCES `classification_prompts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX `index_classification_prompt_classes_prompt_id` ON `classification_prompt_classes` (`prompt_id`)")
+            db.execSQL("CREATE UNIQUE INDEX `index_classification_prompt_classes_prompt_id_sort_order` ON `classification_prompt_classes` (`prompt_id`, `sort_order`)")
+
+            // Pre-existing v9 Session, Content Unit, and ONNX classification run + score
+            db.execSQL(
+                "INSERT INTO `sessions` (`id`, `started_at_millis`, `ended_at_millis`) VALUES (1, 1700000000000, 1700000060000)",
+            )
+            db.execSQL(
+                "INSERT INTO `content_units` (`id`, `session_id`, `content_type`, `text`, `author_handle`, `is_sponsored`, `captured_at_millis`) VALUES (10, 1, 'FEED_POST', 'Parliament passes bill', 'news', 0, 1700000010000)",
+            )
+            db.execSQL(
+                """
+                INSERT INTO `session_classification_runs`
+                (`id`, `session_id`, `model_name`, `hypothesis_template`, `labels`, `status`, `processed_units`, `total_units`, `created_at_millis`, `completed_at_millis`, `last_error`)
+                VALUES (50, 1, 'mdeberta-v3.onnx', 'This text is about {}.', 'political', 'COMPLETED', 1, 1, 1700000020000, 1700000025000, NULL)
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                INSERT INTO `content_unit_scores`
+                (`id`, `run_id`, `session_id`, `content_unit_id`, `label`, `probability`, `scored_at_millis`)
+                VALUES (500, 50, 1, 10, 'political', 0.91, 1700000025000)
+                """.trimIndent(),
+            )
+        }
+
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(AppDatabase.MIGRATION_9_10)
+            .allowMainThreadQueries()
+            .build()
+        migratedDb = db
+
+        val sessionClassificationRepo = SessionClassificationRepository(db.sessionClassificationDao())
+        val promptRepo = ClassificationPromptRepository(db.classificationPromptDao())
+        val sessionRepo = SessionRepository(db.sessionDao())
+
+        // Existing v9 ONNX run preserved with default backendType = ONNX
+        val legacyRun = sessionClassificationRepo.getRun(50L)
+        assertNotNull(legacyRun)
+        assertEquals(ClassifierBackendType.ONNX, legacyRun!!.backendType)
+        assertEquals("mdeberta-v3.onnx", legacyRun.modelName)
+        assertEquals(listOf("political"), legacyRun.labels)
+        assertEquals(SessionClassificationStatus.COMPLETED, legacyRun.status)
+        assertEquals(1, sessionClassificationRepo.getScoresForRun(50L).size)
+        assertEquals(0.91f, sessionClassificationRepo.getScoresForRun(50L).single().probability, 1e-4f)
+
+        // New Local LLM Session run with prompt snapshot + discrete predictions works
+        val prompt = promptRepo.createPrompt(
+            ClassificationPromptDraft(
+                name = "Political Binary",
+                instructions = "Classify political posts.",
+                classes = listOf(
+                    ClassificationPromptClass("political", "1"),
+                    ClassificationPromptClass("non-political", "2"),
+                ),
+                negativeClassLabel = "non-political",
+            ),
+        )
+        val llmRunId = sessionClassificationRepo.createQueuedLlmRun(
+            sessionId = 1L,
+            modelName = "Qwen3-1.7B-Q4_K_M.gguf",
+            prompt = prompt,
+            totalUnits = 1,
+        )
+        sessionClassificationRepo.markRunRunning(llmRunId, 1)
+        sessionClassificationRepo.recordUnitLlmPrediction(
+            runId = llmRunId,
+            sessionId = 1L,
+            contentUnitId = 10L,
+            predictedCode = "1",
+            predictedLabel = "political",
+            rawOutput = "1",
+            parseStatus = LlmParseStatus.VALID,
+            processedUnitsCount = 1,
+            scoredAtMillis = 1700000090000L,
+        )
+        sessionClassificationRepo.markRunCompleted(llmRunId, 1, 1, 1700000090000L)
+
+        val llmRun = sessionClassificationRepo.getRun(llmRunId)!!
+        assertEquals(ClassifierBackendType.LOCAL_LLM, llmRun.backendType)
+        assertEquals("Qwen3-1.7B-Q4_K_M.gguf", llmRun.modelName)
+        assertEquals(prompt.id, llmRun.promptId)
+        assertEquals("Political Binary", llmRun.promptName)
+        assertEquals("Classify political posts.", llmRun.promptInstructions)
+        assertEquals(prompt.classes, llmRun.promptClasses)
+        assertEquals("non-political", llmRun.negativeClassLabel)
+
+        val predictions = sessionClassificationRepo.getLlmPredictionsForRun(llmRunId)
+        assertEquals(1, predictions.size)
+        assertEquals("1", predictions.single().predictedCode)
+        assertEquals("political", predictions.single().predictedLabel)
+        assertEquals("1", predictions.single().rawOutput)
+        assertEquals(LlmParseStatus.VALID, predictions.single().parseStatus)
+
+        // Prior ONNX scores remain intact
+        assertEquals(1, sessionClassificationRepo.getScoresForRun(50L).size)
+
+        // Deleting Session cascades LLM runs and predictions cleanly
+        sessionRepo.deleteSession(1L)
+        assertTrue(sessionClassificationRepo.getLlmPredictionsForRun(llmRunId).isEmpty())
     }
 }

@@ -108,4 +108,34 @@ interface SessionClassificationDao {
         """,
     )
     suspend fun getScoresForRuns(runIds: List<Long>): List<ContentUnitScoreEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLlmPrediction(prediction: ContentUnitLlmPredictionEntity)
+
+    @Query(
+        """
+        SELECT * FROM content_unit_llm_predictions
+        WHERE run_id = :runId
+        ORDER BY content_unit_id ASC
+        """,
+    )
+    fun observeLlmPredictionsForRun(runId: Long): Flow<List<ContentUnitLlmPredictionEntity>>
+
+    @Query(
+        """
+        SELECT * FROM content_unit_llm_predictions
+        WHERE run_id = :runId
+        ORDER BY content_unit_id ASC
+        """,
+    )
+    suspend fun getLlmPredictionsForRun(runId: Long): List<ContentUnitLlmPredictionEntity>
+
+    @Query(
+        """
+        SELECT * FROM content_unit_llm_predictions
+        WHERE run_id IN (:runIds)
+        ORDER BY session_id ASC, content_unit_id ASC
+        """,
+    )
+    suspend fun getLlmPredictionsForRuns(runIds: List<Long>): List<ContentUnitLlmPredictionEntity>
 }
