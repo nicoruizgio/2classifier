@@ -8,7 +8,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT_DIR="${REPO_ROOT}/exported_llm"
-HF_REPO="Qwen/Qwen3-1.7B-GGUF"
+HF_REPO="unsloth/Qwen3-1.7B-GGUF"
 GGUF_FILE="Qwen3-1.7B-Q4_K_M.gguf"
 PUSH_ADB=false
 SETUP_LLAMACPP=false
