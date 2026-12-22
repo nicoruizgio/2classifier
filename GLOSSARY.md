@@ -1,6 +1,6 @@
 # Instagram Content Classifier
 
-An academic research tool for capturing text content encountered while browsing Instagram and classifying it for political content.
+An academic research tool for capturing text content encountered while browsing Instagram and classifying it under researcher-defined schemes.
 
 ## Language
 
@@ -27,3 +27,11 @@ _Avoid_: Reply, thread
 **Evaluation Dataset**:
 A named collection of text units—either imported from an externally labeled CSV or assembled from one or more **Sessions**—used on the Evaluate tab to label ground truth and benchmark classifier performance (TP, FP, TN, FN, precision, recall, and F1).
 _Avoid_: Test set, CSV, ground truth file
+
+**Classification Prompt**:
+A reusable researcher-defined configuration for local LLM classification, consisting of prompt instructions and a mutually exclusive mapping of class labels to output codes (for example, `political: 1, non-political: 2`).
+_Avoid_: Codebook, prompt template, prompt profile
+
+**Evaluation Run**:
+A single timestamped execution of a classifier (either ONNX zero-shot or local LLM with a **Classification Prompt**) against an **Evaluation Dataset**, storing its own predictions so multiple runs can be compared without overwriting one another.
+_Avoid_: Benchmark attempt, score snapshot
