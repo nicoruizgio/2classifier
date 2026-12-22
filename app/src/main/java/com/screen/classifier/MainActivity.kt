@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -31,12 +32,15 @@ import com.screen.classifier.accessibility.AccessibilityStatusChecker
 import com.screen.classifier.inspector.InspectorDumpSharer
 import com.screen.classifier.ui.InspectorScreen
 import com.screen.classifier.ui.InspectorViewModel
+import com.screen.classifier.ui.ModelSetupScreen
+import com.screen.classifier.ui.ModelSetupViewModel
 import com.screen.classifier.ui.SessionListScreen
 import com.screen.classifier.ui.SessionListViewModel
 import com.screen.classifier.ui.theme.ClassifierTheme
 
 private enum class MainTab(val label: String, val title: String) {
     SESSIONS("Sessions", "Instagram Classifier"),
+    MODEL("Model", "Model Setup & Test"),
     INSPECTOR("Inspector", "Accessibility Inspector"),
 }
 
@@ -72,12 +76,19 @@ class MainActivity : ComponentActivity() {
                     ),
                 )
 
+                val modelSetupViewModel: ModelSetupViewModel = viewModel(
+                    factory = ModelSetupViewModel.Factory(
+                        classifierManager = app.classifierManager,
+                    ),
+                )
+
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
                             sessionListViewModel.refreshAccessibilityStatus()
                             inspectorViewModel.refresh()
+                            modelSetupViewModel.refresh()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -88,6 +99,7 @@ class MainActivity : ComponentActivity() {
 
                 val sessionListUiState by sessionListViewModel.uiState.collectAsStateWithLifecycle()
                 val inspectorUiState by inspectorViewModel.uiState.collectAsStateWithLifecycle()
+                val modelSetupUiState by modelSetupViewModel.uiState.collectAsStateWithLifecycle()
 
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
@@ -108,6 +120,20 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                                 label = { Text(MainTab.SESSIONS.label) },
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == MainTab.MODEL,
+                                onClick = {
+                                    selectedTab = MainTab.MODEL
+                                    modelSetupViewModel.refresh()
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Memory,
+                                        contentDescription = MainTab.MODEL.label,
+                                    )
+                                },
+                                label = { Text(MainTab.MODEL.label) },
                             )
                             NavigationBarItem(
                                 selected = selectedTab == MainTab.INSPECTOR,
@@ -134,6 +160,29 @@ class MainActivity : ComponentActivity() {
                                     AccessibilityStatusChecker.openAccessibilitySettings(this)
                                 },
                                 onDeleteSession = sessionListViewModel::deleteSession,
+                                modifier = Modifier.padding(innerPadding),
+                            )
+                        }
+                        MainTab.MODEL -> {
+                            ModelSetupScreen(
+                                uiState = modelSetupUiState,
+                                onImportOnnxModel = { uri ->
+                                    modelSetupViewModel.importOnnxModel(this, uri)
+                                },
+                                onImportTokenizer = { uri ->
+                                    modelSetupViewModel.importTokenizer(this, uri)
+                                },
+                                onImportConfig = { uri ->
+                                    modelSetupViewModel.importConfig(this, uri)
+                                },
+                                onLoadModel = modelSetupViewModel::loadModel,
+                                onUnloadModel = modelSetupViewModel::unloadModel,
+                                onRefresh = modelSetupViewModel::refresh,
+                                onClearFiles = modelSetupViewModel::clearModelFiles,
+                                onTestTextChanged = modelSetupViewModel::updateTestText,
+                                onCandidateLabelsChanged = modelSetupViewModel::updateCandidateLabels,
+                                onHypothesisTemplateChanged = modelSetupViewModel::updateHypothesisTemplate,
+                                onRunTest = modelSetupViewModel::runTestClassification,
                                 modifier = Modifier.padding(innerPadding),
                             )
                         }

@@ -69,7 +69,11 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
 
+    val onnxRuntimeVersion = "1.20.0"
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:$onnxRuntimeVersion")
+
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:$onnxRuntimeVersion")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
     testImplementation("androidx.test:core-ktx:1.6.1")
     testImplementation("org.robolectric:robolectric:4.18.1")
