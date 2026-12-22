@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path
+        name="inspector_dumps"
+        path="inspector_dumps/" />
+    <files-path
+        name="internal_inspector_dumps"
+        path="inspector_dumps/" />
+</paths>

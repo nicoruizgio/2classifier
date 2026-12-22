@@ -19,14 +19,11 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,7 +31,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.screen.classifier.domain.Session
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionListScreen(
     uiState: SessionListUiState,
@@ -42,51 +38,40 @@ fun SessionListScreen(
     onDeleteSession: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Scaffold(
+    LazyColumn(
         modifier = modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = { Text("Instagram Classifier") },
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "accessibility_status_card") {
+            AccessibilityStatusCard(
+                isEnabled = uiState.isAccessibilityEnabled,
+                onOpenSettings = onOpenAccessibilitySettings,
             )
-        },
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "accessibility_status_card") {
-                AccessibilityStatusCard(
-                    isEnabled = uiState.isAccessibilityEnabled,
-                    onOpenSettings = onOpenAccessibilitySettings,
-                )
-            }
+        }
 
-            item(key = "sessions_header") {
-                Text(
-                    text = "Sessions (${uiState.sessions.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
+        item(key = "sessions_header") {
+            Text(
+                text = "Sessions (${uiState.sessions.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
 
-            if (uiState.sessions.isEmpty()) {
-                item(key = "empty_state") {
-                    EmptySessionsCard(isAccessibilityEnabled = uiState.isAccessibilityEnabled)
-                }
-            } else {
-                items(
-                    items = uiState.sessions,
-                    key = { session -> session.id },
-                ) { session ->
-                    SessionCard(
-                        session = session,
-                        onDelete = { onDeleteSession(session.id) },
-                    )
-                }
+        if (uiState.sessions.isEmpty()) {
+            item(key = "empty_state") {
+                EmptySessionsCard(isAccessibilityEnabled = uiState.isAccessibilityEnabled)
+            }
+        } else {
+            items(
+                items = uiState.sessions,
+                key = { session -> session.id },
+            ) { session ->
+                SessionCard(
+                    session = session,
+                    onDelete = { onDeleteSession(session.id) },
+                )
             }
         }
     }

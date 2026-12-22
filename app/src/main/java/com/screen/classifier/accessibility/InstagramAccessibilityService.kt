@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.view.accessibility.AccessibilityEvent
 import com.screen.classifier.ClassifierApplication
+import com.screen.classifier.inspector.AccessibilityInspectorRecorder
 import com.screen.classifier.session.SessionCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,9 @@ class InstagramAccessibilityService : AccessibilityService() {
 
     private val sessionCoordinator: SessionCoordinator
         get() = (application as ClassifierApplication).sessionCoordinator
+
+    private val inspectorRecorder: AccessibilityInspectorRecorder
+        get() = (application as ClassifierApplication).inspectorRecorder
 
     private var screenOffReceiverRegistered = false
 
@@ -55,6 +59,22 @@ class InstagramAccessibilityService : AccessibilityService() {
         // Strictly ignore node hierarchies for all non-Instagram packages.
         if (!PackageFilter.shouldInspectNodeHierarchy(packageName)) {
             return
+        }
+
+        if (inspectorRecorder.shouldCaptureNow()) {
+            val rootNode = rootInActiveWindow ?: return
+            val snapshot = AccessibilitySnapshotMapper.captureSnapshot(
+                rootNode = rootNode,
+                eventPackageName = packageName,
+                eventType = event.eventType,
+                eventClassName = event.className,
+                capturedAtMillis = System.currentTimeMillis(),
+            )
+            if (snapshot != null) {
+                serviceScope.launch {
+                    inspectorRecorder.recordSnapshot(snapshot)
+                }
+            }
         }
     }
 

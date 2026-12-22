@@ -35,4 +35,13 @@ object SessionFormatters {
             append("${seconds}s")
         }.trim()
     }
+
+    fun formatFileSize(bytes: Long): String {
+        val safeBytes = bytes.coerceAtLeast(0L)
+        return when {
+            safeBytes < 1_024L -> "$safeBytes B"
+            safeBytes < 1_024L * 1_024L -> String.format(Locale.US, "%.1f KB", safeBytes / 1_024.0)
+            else -> String.format(Locale.US, "%.2f MB", safeBytes / (1_024.0 * 1_024.0))
+        }
+    }
 }
