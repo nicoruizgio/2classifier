@@ -1,0 +1,55 @@
+# Local LLM (`llama.cpp` + GGUF) Setup Guide
+
+The Instagram Content Classifier runs local LLM inference strictly on-device via `llama.cpp` (Android NDK/JNI) with zero `INTERNET` permission in `AndroidManifest.xml` (see [ADR-0003](adr/0003-local-llm-llamacpp-gguf-classifier.md)).
+
+## 1. Obtaining a 4-bit Qwen3 `.gguf` Model
+
+The recommended default model is **`Qwen3-1.7B` (`Q4_K_M`, ~1.1 GB)**, which balances multilingual accuracy (English, Spanish, etc.) and memory footprint on mid-range ARM64 Android devices.
+
+Use the helper script to download it on your computer:
+
+```bash
+./scripts/download_qwen3_gguf.sh
+```
+
+To download and push directly to a connected Android device's `Downloads` folder:
+
+```bash
+./scripts/download_qwen3_gguf.sh --push-adb
+```
+
+### Importing into the Android App (Offline SAF)
+
+1. Copy the `.gguf` file to your Android device's `Downloads` folder (via USB, `--push-adb`, or AirDrop/Nearby Share).
+2. Open the app and go to **Model** -> **Local LLM**.
+3. Tap **Import GGUF Model** and pick the `.gguf` file using Android's system file picker (SAF).
+   - The app copies the model into its local external storage (`Android/data/com.screen.classifier/files/llm_models/`), replacing any previously imported `.gguf` file.
+   - No network permission is ever requested or used.
+
+## 2. Building the Native ARM64 `llama.cpp` JNI Library
+
+JVM unit tests (`./gradlew testDebugUnitTest`) run without Android NDK or CMake installed. To build the native `libllama_classifier_jni.so` library for ARM64 Android APKs:
+
+1. Install **NDK** and **CMake (3.22.1+)** via Android Studio SDK Manager (or `sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"`).
+2. Clone `llama.cpp` into `app/src/main/cpp/llama.cpp`:
+
+   ```bash
+   ./scripts/download_qwen3_gguf.sh --setup-llamacpp --skip-download
+   ```
+
+3. Build the APK (Gradle automatically enables `externalNativeBuild` when `app/src/main/cpp/llama.cpp` and SDK NDK+CMake are present, or you can force it explicitly):
+
+   ```bash
+   ./gradlew assembleDebug -PenableNativeLlm=true
+   ```
+
+## 3. Running the Opt-In Real-Model Integration Test
+
+`LocalLlmIntegrationTest` mirrors `OnnxZeroShotClassifierIntegrationTest` and skips cleanly when no `.gguf` model or native library is present.
+
+When a `.gguf` model and host-compiled `libllama_classifier_jni` are available on `java.library.path`:
+
+```bash
+LOCAL_LLM_GGUF_PATH="$(pwd)/exported_llm/Qwen3-1.7B-Q4_K_M.gguf" \
+./gradlew testDebugUnitTest --tests "*LocalLlmIntegrationTest*"
+```
