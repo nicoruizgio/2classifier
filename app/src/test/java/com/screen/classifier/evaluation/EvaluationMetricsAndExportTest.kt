@@ -4,11 +4,16 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.screen.classifier.classifier.LabelScore
+import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
+import com.screen.classifier.data.GroundTruthRepository
+import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.data.local.AppDatabase
 import com.screen.classifier.domain.Clock
 import com.screen.classifier.domain.ConfusionOutcome
+import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.EvaluationMetricsCalculator
+import com.screen.classifier.domain.ParsedContentUnit
 import com.screen.classifier.export.EvaluationCsvExporter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -366,6 +371,145 @@ class EvaluationMetricsAndExportTest {
         assertTrue(summaryLines[2].contains(",0.50,economy,0,0,1,1,0.0000,0.0000,0.0000,1,0,2"))
         assertTrue(summaryLines[3].contains(",MICRO_AVG,1,0,2,1,1.0000,0.5000,0.6667,2,1,2"))
         assertTrue(summaryLines[4].contains(",MACRO_AVG,,,,,0.5000,0.5000,0.5000,,,2"))
+    }
+
+    @Test
+    fun exportsSessionBackedDatasetEncodingUnlabeledBlankAndExplicitNegativeNone() = runTest {
+        val sessionRepo = SessionRepository(database.sessionDao())
+        val contentUnitRepo = ContentUnitRepository(database.contentUnitDao())
+        val groundTruthRepo = GroundTruthRepository(
+            groundTruthDao = database.contentUnitGroundTruthDao(),
+            contentUnitRepository = contentUnitRepo,
+            clock = fakeClock,
+        )
+
+        val session = sessionRepo.startSession(1_700_000_000_000L)
+        contentUnitRepo.recordContentUnits(
+            sessionId = session.id,
+            units = listOf(
+                ParsedContentUnit(ContentType.FEED_POST, "Parliament passes tax reform", "news", false),
+                ParsedContentUnit(ContentType.REEL, "Sunny beach vacation", "travel", false),
+                ParsedContentUnit(ContentType.COMMENT, "Unlabeled scored post", "user1", false),
+                ParsedContentUnit(ContentType.FEED_POST, "Labeled unscored post", "user2", false),
+            ),
+            capturedAtMillis = 1_700_000_010_000L,
+        )
+        val units = contentUnitRepo.getContentUnitsForSession(session.id)
+
+        // Unit 0: positive multi-label (politics;economy), scored
+        groundTruthRepo.setLabels(session.id, units[0].id, listOf("politics", "economy"))
+        // Unit 1: explicit negative (empty list), scored
+        groundTruthRepo.setLabels(session.id, units[1].id, emptyList())
+        // Unit 2: unlabeled, scored
+        // Unit 3: positive label (politics), unscored
+        groundTruthRepo.setLabels(session.id, units[3].id, listOf("politics"))
+
+        val datasetId = repository.createSessionDataset(
+            name = "Session Eval",
+            sessionIds = listOf(session.id),
+            candidateLabels = listOf("politics", "economy"),
+        )
+        repository.beginClassificationRun(datasetId)
+        repository.recordSessionUnitScores(
+            datasetId = datasetId,
+            contentUnitId = units[0].id,
+            scores = listOf(LabelScore("politics", 0.90f), LabelScore("economy", 0.40f)),
+            completedUnitsCount = 1,
+        )
+        repository.recordSessionUnitScores(
+            datasetId = datasetId,
+            contentUnitId = units[1].id,
+            scores = listOf(LabelScore("politics", 0.70f), LabelScore("economy", 0.10f)),
+            completedUnitsCount = 2,
+        )
+        repository.recordSessionUnitScores(
+            datasetId = datasetId,
+            contentUnitId = units[2].id,
+            scores = listOf(LabelScore("politics", 0.85f), LabelScore("economy", 0.20f)),
+            completedUnitsCount = 3,
+        )
+        repository.markCompleted(datasetId, 3)
+
+        val predictionsCsv = exporter.exportPredictionsCsv(datasetId, threshold = 0.50f)
+        val predLines = predictionsCsv.trim().lines()
+        // Header + 4 units
+        assertEquals(5, predLines.size)
+        assertEquals(EvaluationCsvExporter.PREDICTIONS_COLUMNS.joinToString(","), predLines[0])
+        // Unit 0: positive semicolon-separated, scored -> outcomes present
+        assertEquals(
+            "${units[0].id},0,Parliament passes tax reform,politics;economy,politics,economy=0.4000;politics=0.9000,economy=FN;politics=TP,0.50",
+            predLines[1],
+        )
+        // Unit 1: explicit negative encoded as "none", scored -> outcomes present
+        assertEquals(
+            "${units[1].id},1,Sunny beach vacation,none,politics,economy=0.1000;politics=0.7000,economy=TN;politics=FP,0.50",
+            predLines[2],
+        )
+        // Unit 2: unlabeled encoded as blank, scored -> predictions & scores present, outcomes blank
+        assertEquals(
+            "${units[2].id},2,Unlabeled scored post,,politics,economy=0.2000;politics=0.8500,,0.50",
+            predLines[3],
+        )
+        // Unit 3: labeled, unscored -> ground truth present, predictions/scores/outcomes blank
+        assertEquals(
+            "${units[3].id},3,Labeled unscored post,politics,,,,0.50",
+            predLines[4],
+        )
+
+        // Summary metrics strictly over evaluated units (Units 0 & 1 only -> evaluated_units = 2)
+        // politics: TP=1 (u0), FP=1 (u1), TN=0, FN=0 -> P=0.5, R=1.0, F1=2/3
+        // economy: TP=0, FP=0, TN=1 (u1), FN=1 (u0) -> P=0.0, R=0.0, F1=0.0
+        val summaryCsv = exporter.exportSummaryMetricsCsv(datasetId, threshold = 0.50f)
+        val summaryLines = summaryCsv.trim().lines()
+        assertEquals(5, summaryLines.size)
+        assertTrue(summaryLines[1].endsWith(",0.50,politics,1,1,0,0,0.5000,1.0000,0.6667,1,2,2"))
+        assertTrue(summaryLines[2].endsWith(",0.50,economy,0,0,1,1,0.0000,0.0000,0.0000,1,0,2"))
+        assertTrue(summaryLines[3].endsWith(",MICRO_AVG,1,1,1,1,0.5000,0.5000,0.5000,2,2,2"))
+        assertTrue(summaryLines[4].endsWith(",MACRO_AVG,,,,,0.2500,0.5000,0.3333,,,2"))
+    }
+
+    @Test
+    fun exportsPartiallyLabeledCsvDatasetEncodingUnlabeledBlankAndExplicitNegativeNone() = runTest {
+        val csv = """
+            text,labels
+            "Election debate tonight",political
+            "Best pasta recipe",
+            "City council meeting",political
+        """.trimIndent()
+        val parsed = (EvaluationCsvParser.parse(csv) as EvaluationCsvParseResult.Success).dataset
+        val datasetId = repository.importDataset("Partial CSV", "partial.csv", parsed)
+        val units = repository.getUnits(datasetId)
+
+        // Clear row 2 to unlabeled
+        repository.clearCsvUnitGroundTruth(units[2].id)
+
+        repository.beginClassificationRun(datasetId)
+        repository.recordUnitScores(datasetId, units[0].id, listOf(LabelScore("political", 0.90f)), 1)
+        repository.recordUnitScores(datasetId, units[1].id, listOf(LabelScore("political", 0.15f)), 2)
+        repository.recordUnitScores(datasetId, units[2].id, listOf(LabelScore("political", 0.80f)), 3)
+        repository.markCompleted(datasetId, 3)
+
+        val predictionsCsv = exporter.exportPredictionsCsv(datasetId, threshold = 0.50f)
+        val predLines = predictionsCsv.trim().lines()
+        assertEquals(4, predLines.size)
+        assertEquals(
+            "${units[0].id},0,Election debate tonight,political,political,political=0.9000,political=TP,0.50",
+            predLines[1],
+        )
+        assertEquals(
+            "${units[1].id},1,Best pasta recipe,none,,political=0.1500,political=TN,0.50",
+            predLines[2],
+        )
+        assertEquals(
+            "${units[2].id},2,City council meeting,,political,political=0.8000,,0.50",
+            predLines[3],
+        )
+
+        val summaryCsv = exporter.exportSummaryMetricsCsv(datasetId, threshold = 0.50f)
+        val summaryLines = summaryCsv.trim().lines()
+        // Header + 1 label row (strictly 2 evaluated units: row 0 TP and row 1 TN)
+        assertEquals(2, summaryLines.size)
+        assertTrue(summaryLines[1].endsWith(",0.50,political,1,0,1,0,1.0000,1.0000,1.0000,1,1,2"))
     }
 
     private class FakeClock(private var currentMillis: Long) : Clock {

@@ -19,6 +19,7 @@ import com.screen.classifier.domain.EvaluationScore
 import com.screen.classifier.domain.EvaluationSummaryMetrics
 import com.screen.classifier.domain.EvaluationUnit
 import com.screen.classifier.domain.EvaluationUnitOutcome
+import com.screen.classifier.domain.ScoredGroundTruthUnit
 import com.screen.classifier.domain.Session
 import com.screen.classifier.domain.SessionClassificationDefaults
 import com.screen.classifier.evaluation.EvaluationWorkScheduler
@@ -239,11 +240,21 @@ class EvaluationDatasetDetailViewModel(
             matchesFilter && matchesQuery
         }
 
-        val computed = if (dataset != null && !dataset.isSessionBacked) {
-            EvaluationMetricsCalculator.evaluate(
+        val evaluatedUnits = allLabelableUnits.mapIndexedNotNull { index, unit ->
+            if (!unit.isLabeled || !unit.isScored) return@mapIndexedNotNull null
+            ScoredGroundTruthUnit(
+                unitId = unit.id,
+                rowIndex = unit.rowIndex ?: index,
+                text = unit.text,
+                groundTruthLabels = unit.groundTruthLabels,
+                scoresByLabel = unit.scoresByLabel,
+            )
+        }
+
+        val computed = if (dataset != null) {
+            EvaluationMetricsCalculator.evaluateScoredUnits(
                 candidateLabels = candidateLabels,
-                units = bundle.units,
-                scores = bundle.scores,
+                units = evaluatedUnits,
                 threshold = ui.confidenceThreshold,
             )
         } else {

@@ -217,6 +217,16 @@ interface EvaluationDatasetDao {
 
     @Query(
         """
+        SELECT cu.* FROM content_units cu
+        INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
+        WHERE eds.dataset_id = :datasetId
+        ORDER BY cu.session_id ASC, cu.captured_at_millis ASC, cu.id ASC
+        """,
+    )
+    suspend fun getSessionContentUnitsForDataset(datasetId: Long): List<ContentUnitEntity>
+
+    @Query(
+        """
         SELECT gt.* FROM content_unit_ground_truth gt
         INNER JOIN content_units cu ON cu.id = gt.content_unit_id
         INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
@@ -225,6 +235,17 @@ interface EvaluationDatasetDao {
         """,
     )
     fun observeSessionGroundTruthForDataset(datasetId: Long): Flow<List<ContentUnitGroundTruthEntity>>
+
+    @Query(
+        """
+        SELECT gt.* FROM content_unit_ground_truth gt
+        INNER JOIN content_units cu ON cu.id = gt.content_unit_id
+        INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
+        WHERE eds.dataset_id = :datasetId
+        ORDER BY gt.content_unit_id ASC
+        """,
+    )
+    suspend fun getSessionGroundTruthForDataset(datasetId: Long): List<ContentUnitGroundTruthEntity>
 
     @Query(
         """

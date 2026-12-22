@@ -69,9 +69,17 @@ class EvaluationDatasetRepository(
             list.map { it.toDomain() }
         }
 
+    suspend fun getSessionContentUnits(datasetId: Long): List<ContentUnit> =
+        dao.getSessionContentUnitsForDataset(datasetId).map { it.toDomain() }
+
     fun observeSessionContentUnits(datasetId: Long): Flow<List<ContentUnit>> =
         dao.observeSessionContentUnitsForDataset(datasetId).map { list ->
             list.map { it.toDomain() }
+        }
+
+    suspend fun getSessionGroundTruth(datasetId: Long): Map<Long, ContentUnitGroundTruth> =
+        dao.getSessionGroundTruthForDataset(datasetId).associate { entity ->
+            entity.contentUnitId to entity.toDomain()
         }
 
     fun observeSessionGroundTruth(datasetId: Long): Flow<Map<Long, ContentUnitGroundTruth>> =

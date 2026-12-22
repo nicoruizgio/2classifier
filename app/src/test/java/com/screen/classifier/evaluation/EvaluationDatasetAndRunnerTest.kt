@@ -9,10 +9,15 @@ import androidx.work.workDataOf
 import com.screen.classifier.classifier.LabelScore
 import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.classifier.ZeroShotClassifier
+import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
+import com.screen.classifier.data.SessionClassificationRepository
+import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.data.local.AppDatabase
 import com.screen.classifier.domain.Clock
+import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.EvaluationClassificationStatus
+import com.screen.classifier.domain.ParsedContentUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
@@ -265,6 +270,218 @@ class EvaluationDatasetAndRunnerTest {
         assertEquals(EvaluationClassificationStatus.COMPLETED, storedDataset.classificationStatus)
         assertEquals(2, storedDataset.classifiedUnitCount)
         assertEquals(2, repository.getScores(datasetId).size)
+    }
+
+    @Test
+    fun runnerClassifiesSessionBackedDatasetWithProgressCancellationAndRerunAfterEditingLabels() = runTest {
+        val sessionRepo = SessionRepository(database.sessionDao())
+        val contentUnitRepo = ContentUnitRepository(database.contentUnitDao())
+
+        val s1 = sessionRepo.startSession(1_700_000_000_000L)
+        val s2 = sessionRepo.startSession(1_700_000_100_000L)
+        contentUnitRepo.recordContentUnits(
+            sessionId = s1.id,
+            units = listOf(
+                ParsedContentUnit(ContentType.FEED_POST, "Parliament passes tax law.", "news", false),
+                ParsedContentUnit(ContentType.REEL, "Baking chocolate cookies.", "baker", false),
+            ),
+            capturedAtMillis = 1_700_000_010_000L,
+        )
+        contentUnitRepo.recordContentUnits(
+            sessionId = s2.id,
+            units = listOf(
+                ParsedContentUnit(ContentType.COMMENT, "Central bank raises rates.", "econ", false),
+            ),
+            capturedAtMillis = 1_700_000_110_000L,
+        )
+
+        val datasetId = repository.createSessionDataset(
+            name = "Sessions Benchmark",
+            sessionIds = listOf(s1.id, s2.id),
+            candidateLabels = listOf("political"),
+        )
+
+        val fakeClassifier = DeterministicFakeZeroShotClassifier()
+        val runner = EvaluationClassificationRunner(
+            repository = repository,
+            classifier = fakeClassifier,
+            clock = fakeClock,
+        )
+
+        val progressEvents = mutableListOf<Pair<Int, Int>>()
+        fakeClock.advanceBy(2_000L)
+        val outcome = runner.run(datasetId) { completed, total ->
+            progressEvents.add(completed to total)
+        }
+
+        assertTrue(outcome is EvaluationRunOutcome.Completed)
+        val completed = outcome as EvaluationRunOutcome.Completed
+        assertEquals(3, completed.completedUnits)
+        assertEquals(3, completed.totalUnits)
+        assertEquals(listOf(0 to 3, 1 to 3, 2 to 3, 3 to 3), progressEvents)
+
+        val storedDataset = repository.getDataset(datasetId)!!
+        assertEquals(EvaluationClassificationStatus.COMPLETED, storedDataset.classificationStatus)
+        assertEquals(3, storedDataset.classifiedUnitCount)
+        assertTrue(repository.getScores(datasetId).isEmpty())
+
+        val sessionScores = repository.getSessionDatasetScores(datasetId)
+        assertEquals(3, sessionScores.size)
+        val contentUnits = repository.getSessionContentUnits(datasetId)
+        val scoreByUnitAndLabel = sessionScores.associateBy { it.unitId to it.label }
+        assertEquals(0.92f, scoreByUnitAndLabel[contentUnits[0].id to "political"]!!.probability, 1e-4f)
+        assertEquals(0.05f, scoreByUnitAndLabel[contentUnits[1].id to "political"]!!.probability, 1e-4f)
+        assertEquals(0.05f, scoreByUnitAndLabel[contentUnits[2].id to "political"]!!.probability, 1e-4f)
+
+        // Edit candidate labels and re-run -> prior scores are cleared and replaced with new label scores
+        repository.updateCandidateLabels(datasetId, listOf("economy"))
+        val rerunOutcome = runner.run(datasetId)
+        assertTrue(rerunOutcome is EvaluationRunOutcome.Completed)
+
+        val rerunScores = repository.getSessionDatasetScores(datasetId)
+        assertEquals(3, rerunScores.size)
+        assertTrue(rerunScores.all { it.label == "economy" })
+        val rerunByUnit = rerunScores.associateBy { it.unitId }
+        assertEquals(0.84f, rerunByUnit[contentUnits[0].id]!!.probability, 1e-4f)
+        assertEquals(0.05f, rerunByUnit[contentUnits[1].id]!!.probability, 1e-4f)
+        assertEquals(0.84f, rerunByUnit[contentUnits[2].id]!!.probability, 1e-4f)
+
+        // Cancellation on Session-backed dataset marks CANCELLED and keeps partial scores
+        val firstDone = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val cancellableRunner = EvaluationClassificationRunner(
+            repository = repository,
+            classifyUnit = { text, labels, template ->
+                calls++
+                if (calls == 2) {
+                    firstDone.complete(Unit)
+                    gate.await()
+                }
+                Result.success(
+                    ZeroShotClassificationResult(
+                        text = text,
+                        hypothesisTemplate = template,
+                        scores = labels.map { LabelScore(it, 0.77f) },
+                    ),
+                )
+            },
+            clock = fakeClock,
+        )
+
+        var caughtCancellation = false
+        val job = launch {
+            try {
+                cancellableRunner.run(datasetId)
+            } catch (_: CancellationException) {
+                caughtCancellation = true
+            }
+        }
+        firstDone.await()
+        job.cancel()
+        job.join()
+
+        assertTrue(caughtCancellation)
+        val cancelledDataset = repository.getDataset(datasetId)!!
+        assertEquals(EvaluationClassificationStatus.CANCELLED, cancelledDataset.classificationStatus)
+        assertEquals(1, cancelledDataset.classifiedUnitCount)
+        assertEquals(1, repository.getSessionDatasetScores(datasetId).size)
+    }
+
+    @Test
+    fun sessionBackedDatasetScoresAreIsolatedFromSessionTabAndOtherEvaluationDatasets() = runTest {
+        val sessionRepo = SessionRepository(database.sessionDao())
+        val contentUnitRepo = ContentUnitRepository(database.contentUnitDao())
+        val sessionClassificationRepo = SessionClassificationRepository(
+            dao = database.sessionClassificationDao(),
+            clock = fakeClock,
+        )
+
+        val session = sessionRepo.startSession(1_700_000_000_000L)
+        contentUnitRepo.recordContentUnits(
+            sessionId = session.id,
+            units = listOf(
+                ParsedContentUnit(ContentType.FEED_POST, "Parliament passes tax law.", "news", false),
+            ),
+            capturedAtMillis = 1_700_000_010_000L,
+        )
+        val unit = contentUnitRepo.getContentUnitsForSession(session.id).single()
+
+        // 1. Sessions tab classification run persists score 0.95 for "politics"
+        val sessionRunId = sessionClassificationRepo.createQueuedRun(
+            sessionId = session.id,
+            modelName = "test-model",
+            hypothesisTemplate = ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE,
+            labels = listOf("politics"),
+            totalUnits = 1,
+        )
+        sessionClassificationRepo.markRunRunning(sessionRunId, totalUnits = 1)
+        sessionClassificationRepo.recordUnitScores(
+            runId = sessionRunId,
+            sessionId = session.id,
+            contentUnitId = unit.id,
+            scores = listOf(LabelScore("politics", 0.95f)),
+            processedUnitsCount = 1,
+        )
+        sessionClassificationRepo.markRunCompleted(sessionRunId, processedUnits = 1, totalUnits = 1)
+
+        // 2. Two Session-backed Evaluation Datasets over the same Session
+        val datasetA = repository.createSessionDataset(
+            name = "Dataset A",
+            sessionIds = listOf(session.id),
+            candidateLabels = listOf("politics"),
+        )
+        val datasetB = repository.createSessionDataset(
+            name = "Dataset B",
+            sessionIds = listOf(session.id),
+            candidateLabels = listOf("economy"),
+        )
+
+        val runnerA = EvaluationClassificationRunner(
+            repository = repository,
+            classifyUnit = { text, labels, template ->
+                Result.success(
+                    ZeroShotClassificationResult(
+                        text = text,
+                        hypothesisTemplate = template,
+                        scores = labels.map { LabelScore(it, 0.25f) },
+                    ),
+                )
+            },
+            clock = fakeClock,
+        )
+        val runnerB = EvaluationClassificationRunner(
+            repository = repository,
+            classifyUnit = { text, labels, template ->
+                Result.success(
+                    ZeroShotClassificationResult(
+                        text = text,
+                        hypothesisTemplate = template,
+                        scores = labels.map { LabelScore(it, 0.88f) },
+                    ),
+                )
+            },
+            clock = fakeClock,
+        )
+
+        assertTrue(runnerA.run(datasetA) is EvaluationRunOutcome.Completed)
+        assertTrue(runnerB.run(datasetB) is EvaluationRunOutcome.Completed)
+
+        // Verify complete isolation across Sessions tab, Dataset A, and Dataset B
+        val sessionTabScores = sessionClassificationRepo.getScoresForRun(sessionRunId)
+        assertEquals(1, sessionTabScores.size)
+        assertEquals("politics", sessionTabScores.single().label)
+        assertEquals(0.95f, sessionTabScores.single().probability, 1e-4f)
+
+        val scoresA = repository.getSessionDatasetScores(datasetA)
+        assertEquals(1, scoresA.size)
+        assertEquals("politics", scoresA.single().label)
+        assertEquals(0.25f, scoresA.single().probability, 1e-4f)
+
+        val scoresB = repository.getSessionDatasetScores(datasetB)
+        assertEquals(1, scoresB.size)
+        assertEquals("economy", scoresB.single().label)
+        assertEquals(0.88f, scoresB.single().probability, 1e-4f)
     }
 
     private class DeterministicFakeZeroShotClassifier : ZeroShotClassifier {

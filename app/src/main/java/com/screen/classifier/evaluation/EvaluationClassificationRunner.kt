@@ -73,7 +73,11 @@ class EvaluationClassificationRunner(
                 errorMessage = "Evaluation Dataset #$datasetId not found.",
             )
 
-        val units = repository.getUnits(datasetId)
+        val units = if (dataset.isSessionBacked) {
+            repository.getSessionContentUnits(datasetId).map { ClassifiableUnit(it.id, it.text) }
+        } else {
+            repository.getUnits(datasetId).map { ClassifiableUnit(it.id, it.text) }
+        }
         if (units.isEmpty()) {
             val message = "Evaluation Dataset '${dataset.name}' has no units to classify."
             repository.markFailed(datasetId, 0, message)
@@ -123,13 +127,23 @@ class EvaluationClassificationRunner(
                 currentCoroutineContext().ensureActive()
 
                 completedCount++
-                repository.recordUnitScores(
-                    datasetId = datasetId,
-                    unitId = unit.id,
-                    scores = classification.scores,
-                    completedUnitsCount = completedCount,
-                    scoredAtMillis = clock.nowMillis(),
-                )
+                if (dataset.isSessionBacked) {
+                    repository.recordSessionUnitScores(
+                        datasetId = datasetId,
+                        contentUnitId = unit.id,
+                        scores = classification.scores,
+                        completedUnitsCount = completedCount,
+                        scoredAtMillis = clock.nowMillis(),
+                    )
+                } else {
+                    repository.recordUnitScores(
+                        datasetId = datasetId,
+                        unitId = unit.id,
+                        scores = classification.scores,
+                        completedUnitsCount = completedCount,
+                        scoredAtMillis = clock.nowMillis(),
+                    )
+                }
                 onProgress(completedCount, units.size)
             }
 
@@ -153,4 +167,9 @@ class EvaluationClassificationRunner(
             throw cancelled
         }
     }
+
+    private data class ClassifiableUnit(
+        val id: Long,
+        val text: String,
+    )
 }
