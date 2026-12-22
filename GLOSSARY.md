@@ -25,5 +25,5 @@ A standalone **Content Unit** representing a single user comment or reply on Ins
 _Avoid_: Reply, thread
 
 **Evaluation Dataset**:
-An externally labeled collection of text units imported into the app to benchmark classifier performance (TP, FP, TN, FN, precision, recall, and F1).
+A named collection of text units—either imported from an externally labeled CSV or assembled from one or more **Sessions**—used on the Evaluate tab to label ground truth and benchmark classifier performance (TP, FP, TN, FN, precision, recall, and F1).
 _Avoid_: Test set, CSV, ground truth file

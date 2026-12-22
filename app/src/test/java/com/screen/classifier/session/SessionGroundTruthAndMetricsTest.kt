@@ -16,15 +16,10 @@ import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.EvaluationMetricsCalculator
 import com.screen.classifier.domain.ParsedContentUnit
 import com.screen.classifier.domain.ScoredGroundTruthUnit
-import com.screen.classifier.export.SessionCsvExporter
-import com.screen.classifier.export.SessionLabelCsvImporter
-import com.screen.classifier.export.SessionLabelCsvParseResult
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -42,7 +37,6 @@ class SessionGroundTruthAndMetricsTest {
     private lateinit var contentUnitRepository: ContentUnitRepository
     private lateinit var classificationRepository: SessionClassificationRepository
     private lateinit var groundTruthRepository: GroundTruthRepository
-    private lateinit var csvExporter: SessionCsvExporter
     private lateinit var fakeClock: FakeClock
 
     @Before
@@ -63,11 +57,6 @@ class SessionGroundTruthAndMetricsTest {
             contentUnitRepository = contentUnitRepository,
             clock = fakeClock,
         )
-        csvExporter = SessionCsvExporter(
-            contentUnitRepository = contentUnitRepository,
-            classificationRepository = classificationRepository,
-            groundTruthRepository = groundTruthRepository,
-        )
     }
 
     @After
@@ -76,7 +65,7 @@ class SessionGroundTruthAndMetricsTest {
     }
 
     @Test
-    fun manualTaggingPersistsSeparatelyAndSurvivesClassificationReruns() = runTest {
+    fun sharedGroundTruthPersistsSeparatelyAndSurvivesClassificationReruns() = runTest {
         val session = sessionRepository.startSession(startedAtMillis = 1_700_000_000_000L)
         contentUnitRepository.recordContentUnits(
             sessionId = session.id,
@@ -105,7 +94,7 @@ class SessionGroundTruthAndMetricsTest {
         groundTruthRepository.toggleLabel(session.id, units[2].id, "political")
         assertEquals(listOf("economy"), groundTruthRepository.getForSession(session.id)[units[2].id]!!.labels)
 
-        // Run classification TWICE to ensure re-running never overwrites manual ground truth
+        // Run classification TWICE to ensure re-running never overwrites shared ground truth
         val runner = SessionClassificationRunner(
             contentUnitRepository = contentUnitRepository,
             classificationRepository = classificationRepository,
@@ -151,84 +140,7 @@ class SessionGroundTruthAndMetricsTest {
     }
 
     @Test
-    fun roundTripSessionCsvExportAndExternalLabelReimportMatchesByUnitId() = runTest {
-        val session = sessionRepository.startSession(startedAtMillis = 1_700_000_000_000L)
-        contentUnitRepository.recordContentUnits(
-            sessionId = session.id,
-            units = listOf(
-                ParsedContentUnit(ContentType.FEED_POST, "Election debate \"highlights\", live", "news", false),
-                ParsedContentUnit(ContentType.REEL, "Pasta recipe", "chef", false),
-                ParsedContentUnit(ContentType.COMMENT, "Tax policy matters", "user1", false),
-                ParsedContentUnit(ContentType.COMMENT, "Unlabeled comment", "user2", false),
-            ),
-            capturedAtMillis = 1_700_000_010_000L,
-        )
-        val units = contentUnitRepository.getContentUnitsForSession(session.id)
-
-        // Export initial Session CSV (ground_truth_labels column is blank)
-        val exportedCsv = csvExporter.exportSessionCsv(session.id)
-        assertTrue(exportedCsv.lines().first().endsWith(",ground_truth_labels"))
-
-        // Simulate external annotation in a spreadsheet:
-        // - unit 0 -> 1 (binary positive -> political)
-        // - unit 1 -> 0 (explicit negative -> emptyList)
-        // - unit 2 -> political;economy (multi-label)
-        // - unit 3 -> blank (skipped, stays unlabeled)
-        // - unit 999999 -> political (unmatched ID)
-        val externallyLabeledCsv = """
-            unit_id,session_id,text,ground_truth_labels
-            ${units[0].id},${session.id},"Election debate ""highlights"", live",1
-            ${units[1].id},${session.id},Pasta recipe,0
-            ${units[2].id},${session.id},Tax policy matters,political;economy
-            ${units[3].id},${session.id},Unlabeled comment,
-            999999,${session.id},Non-existent unit,political
-        """.trimIndent()
-
-        val parseResult = SessionLabelCsvImporter.parse(externallyLabeledCsv)
-        assertTrue(parseResult is SessionLabelCsvParseResult.Success)
-        val parsed = (parseResult as SessionLabelCsvParseResult.Success).parsed
-        assertEquals(4, parsed.entries.size)
-        assertEquals(1, parsed.skippedBlankCount)
-
-        val summary = groundTruthRepository.importLabels(
-            entries = parsed.entries,
-            skippedBlankCount = parsed.skippedBlankCount,
-            sessionId = session.id,
-        )
-        assertEquals(3, summary.updatedCount)
-        assertEquals(1, summary.skippedBlankCount)
-        assertEquals(listOf(999999L), summary.unmatchedUnitIds)
-
-        val stored = groundTruthRepository.getForSession(session.id)
-        assertEquals(3, stored.size)
-        assertEquals(listOf("political"), stored[units[0].id]!!.labels)
-        assertEquals(emptyList<String>(), stored[units[1].id]!!.labels)
-        assertEquals(listOf("political", "economy"), stored[units[2].id]!!.labels)
-        assertNull(stored[units[3].id])
-
-        // Re-exporting Session CSV now includes the ground-truth labels (and "none" for explicit negative)
-        val reExportedCsv = csvExporter.exportSessionCsv(session.id)
-        val lines = reExportedCsv.trim().lines()
-        assertTrue(lines[1].endsWith(",political"))
-        assertTrue(lines[2].endsWith(",none"))
-        assertTrue(lines[3].endsWith(",political;economy"))
-        assertTrue(lines[4].endsWith(","))
-
-        // Re-importing our own re-exported CSV round-trips cleanly
-        val roundTripParse = SessionLabelCsvImporter.parse(reExportedCsv)
-        assertTrue(roundTripParse is SessionLabelCsvParseResult.Success)
-        val roundTripSummary = groundTruthRepository.importLabels(
-            entries = (roundTripParse as SessionLabelCsvParseResult.Success).parsed.entries,
-            skippedBlankCount = roundTripParse.parsed.skippedBlankCount,
-            sessionId = session.id,
-        )
-        assertEquals(3, roundTripSummary.updatedCount)
-        assertEquals(1, roundTripSummary.skippedBlankCount)
-        assertTrue(roundTripSummary.unmatchedUnitIds.isEmpty())
-    }
-
-    @Test
-    fun computesSessionEvaluationMetricsThresholdTuningAndDrillDownExcludingUnlabeledUnits() = runTest {
+    fun computesEvaluationMetricsThresholdTuningAndDrillDownExcludingUnlabeledUnits() = runTest {
         val session = sessionRepository.startSession(startedAtMillis = 1_700_000_000_000L)
         contentUnitRepository.recordContentUnits(
             sessionId = session.id,
@@ -341,26 +253,6 @@ class SessionGroundTruthAndMetricsTest {
         assertEquals(2.0 / 3.0, m04.precision, 1e-6)
         assertEquals(1.0, m04.recall, 1e-6)
         assertEquals(0.8, m04.f1, 1e-6)
-    }
-
-    @Test
-    fun rejectsInvalidSessionLabelCsvWithActionableError() {
-        val missingUnitId = """
-            text,ground_truth_labels
-            "Hello",political
-        """.trimIndent()
-        val result = SessionLabelCsvImporter.parse(missingUnitId)
-        assertTrue(result is SessionLabelCsvParseResult.Failure)
-        assertTrue((result as SessionLabelCsvParseResult.Failure).message.contains("unit_id"))
-
-        val badNumeric = """
-            unit_id,ground_truth_labels
-            1,42
-        """.trimIndent()
-        val badResult = SessionLabelCsvImporter.parse(badNumeric)
-        assertTrue(badResult is SessionLabelCsvParseResult.Failure)
-        assertNotNull((badResult as SessionLabelCsvParseResult.Failure).formattedMessage())
-        assertFalse(badResult.details.isEmpty())
     }
 
     private class FakeClock(private var currentMillis: Long) : Clock {

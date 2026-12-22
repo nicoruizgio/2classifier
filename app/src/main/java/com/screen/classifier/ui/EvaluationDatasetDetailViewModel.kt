@@ -7,11 +7,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.data.EvaluationDatasetRepository
+import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.domain.ConfusionOutcome
 import com.screen.classifier.domain.EvaluationDataset
 import com.screen.classifier.domain.EvaluationMetricsCalculator
 import com.screen.classifier.domain.EvaluationSummaryMetrics
 import com.screen.classifier.domain.EvaluationUnitOutcome
+import com.screen.classifier.domain.Session
 import com.screen.classifier.evaluation.EvaluationWorkScheduler
 import com.screen.classifier.export.EvaluationCsvExporter
 import com.screen.classifier.export.SessionCsvSharer
@@ -31,8 +33,17 @@ data class ErrorDrillDownState(
     val searchQuery: String = "",
 )
 
+data class EditSessionsDialogState(
+    val selectedSessionIds: Set<Long> = emptySet(),
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+)
+
 data class EvaluationDatasetDetailUiState(
     val dataset: EvaluationDataset? = null,
+    val linkedSessionIds: Set<Long> = emptySet(),
+    val availableSessions: List<Session> = emptyList(),
+    val editSessionsDialog: EditSessionsDialogState? = null,
     val isModelConfigured: Boolean = false,
     val confidenceThreshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
     val summary: EvaluationSummaryMetrics? = null,
@@ -52,6 +63,7 @@ data class EvaluationDatasetDetailUiState(
 private data class EvaluationDetailControls(
     val confidenceThreshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
     val drillDown: ErrorDrillDownState? = null,
+    val editSessionsDialog: EditSessionsDialogState? = null,
     val isExporting: Boolean = false,
     val exportMessage: String? = null,
     val exportError: String? = null,
@@ -61,6 +73,7 @@ private data class EvaluationDetailControls(
 class EvaluationDatasetDetailViewModel(
     private val datasetId: Long,
     private val repository: EvaluationDatasetRepository,
+    private val sessionRepository: SessionRepository,
     private val workScheduler: EvaluationWorkScheduler,
     private val classifierManager: ClassifierManager,
     private val csvExporter: EvaluationCsvExporter,
@@ -73,18 +86,27 @@ class EvaluationDatasetDetailViewModel(
             repository.observeDataset(datasetId),
             repository.observeUnits(datasetId),
             repository.observeScores(datasetId),
-        ) { dataset, units, scores ->
-            Triple(dataset, units, scores)
+            repository.observeDatasetSessionIds(datasetId),
+            sessionRepository.observeSessions(),
+        ) { dataset, units, scores, linkedSessionIds, availableSessions ->
+            DetailDataBundle(
+                dataset = dataset,
+                units = units,
+                scores = scores,
+                linkedSessionIds = linkedSessionIds.toSet(),
+                availableSessions = availableSessions,
+            )
         },
         classifierManager.modelStore.snapshot,
         controls,
-    ) { (dataset, units, scores), storage, ui ->
+    ) { bundle, storage, ui ->
+        val dataset = bundle.dataset
         val candidateLabels = dataset?.candidateLabels.orEmpty()
-        val computed = if (dataset != null) {
+        val computed = if (dataset != null && !dataset.isSessionBacked) {
             EvaluationMetricsCalculator.evaluate(
                 candidateLabels = candidateLabels,
-                units = units,
-                scores = scores,
+                units = bundle.units,
+                scores = bundle.scores,
                 threshold = ui.confidenceThreshold,
             )
         } else {
@@ -139,6 +161,9 @@ class EvaluationDatasetDetailViewModel(
 
         EvaluationDatasetDetailUiState(
             dataset = dataset,
+            linkedSessionIds = bundle.linkedSessionIds,
+            availableSessions = bundle.availableSessions,
+            editSessionsDialog = ui.editSessionsDialog,
             isModelConfigured = storage.isComplete,
             confidenceThreshold = ui.confidenceThreshold,
             summary = computed?.summary,
@@ -159,6 +184,91 @@ class EvaluationDatasetDetailViewModel(
             isModelConfigured = classifierManager.modelStore.snapshot.value.isComplete,
         ),
     )
+
+    fun openEditSessionsDialog() {
+        val currentLinked = uiState.value.linkedSessionIds
+        controls.update {
+            it.copy(
+                editSessionsDialog = EditSessionsDialogState(
+                    selectedSessionIds = currentLinked,
+                ),
+            )
+        }
+    }
+
+    fun dismissEditSessionsDialog() {
+        controls.update { it.copy(editSessionsDialog = null) }
+    }
+
+    fun toggleEditSessionSelection(sessionId: Long) {
+        controls.update { state ->
+            val dialog = state.editSessionsDialog ?: return@update state
+            val next = if (sessionId in dialog.selectedSessionIds) {
+                dialog.selectedSessionIds - sessionId
+            } else {
+                dialog.selectedSessionIds + sessionId
+            }
+            state.copy(
+                editSessionsDialog = dialog.copy(
+                    selectedSessionIds = next,
+                    errorMessage = null,
+                ),
+            )
+        }
+    }
+
+    fun toggleEditSelectAllSessions() {
+        val allIds = uiState.value.availableSessions.map { it.id }.toSet()
+        controls.update { state ->
+            val dialog = state.editSessionsDialog ?: return@update state
+            val allSelected = allIds.isNotEmpty() && allIds.all { it in dialog.selectedSessionIds }
+            state.copy(
+                editSessionsDialog = dialog.copy(
+                    selectedSessionIds = if (allSelected) emptySet() else allIds,
+                    errorMessage = null,
+                ),
+            )
+        }
+    }
+
+    fun confirmEditSessions() {
+        val dialog = controls.value.editSessionsDialog ?: return
+        val selectedIds = dialog.selectedSessionIds.sorted()
+        viewModelScope.launch {
+            controls.update { state ->
+                state.copy(
+                    editSessionsDialog = state.editSessionsDialog?.copy(
+                        isSaving = true,
+                        errorMessage = null,
+                    ),
+                )
+            }
+            val result = runCatching {
+                repository.updateDatasetSessions(
+                    datasetId = datasetId,
+                    sessionIds = selectedIds,
+                )
+            }
+            controls.update { state ->
+                result.fold(
+                    onSuccess = {
+                        state.copy(
+                            editSessionsDialog = null,
+                            exportMessage = "Updated Sessions for this Evaluation Dataset.",
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            editSessionsDialog = state.editSessionsDialog?.copy(
+                                isSaving = false,
+                                errorMessage = err.message ?: "Failed to update Sessions.",
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+    }
 
     fun updateConfidenceThreshold(threshold: Float) {
         controls.update { it.copy(confidenceThreshold = threshold.coerceIn(0f, 1f)) }
@@ -349,9 +459,18 @@ class EvaluationDatasetDetailViewModel(
         controls.update { it.copy(exportMessage = null, exportError = null, actionError = null) }
     }
 
+    private data class DetailDataBundle(
+        val dataset: EvaluationDataset?,
+        val units: List<com.screen.classifier.domain.EvaluationUnit>,
+        val scores: List<com.screen.classifier.domain.EvaluationScore>,
+        val linkedSessionIds: Set<Long>,
+        val availableSessions: List<Session>,
+    )
+
     class Factory(
         private val datasetId: Long,
         private val repository: EvaluationDatasetRepository,
+        private val sessionRepository: SessionRepository,
         private val workScheduler: EvaluationWorkScheduler,
         private val classifierManager: ClassifierManager,
         private val csvExporter: EvaluationCsvExporter,
@@ -364,6 +483,7 @@ class EvaluationDatasetDetailViewModel(
             return EvaluationDatasetDetailViewModel(
                 datasetId = datasetId,
                 repository = repository,
+                sessionRepository = sessionRepository,
                 workScheduler = workScheduler,
                 classifierManager = classifierManager,
                 csvExporter = csvExporter,

@@ -16,6 +16,12 @@ interface EvaluationDatasetDao {
     @Insert
     suspend fun insertUnits(units: List<EvaluationUnitEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDatasetSessions(links: List<EvaluationDatasetSessionEntity>)
+
+    @Query("DELETE FROM evaluation_dataset_sessions WHERE dataset_id = :datasetId")
+    suspend fun deleteDatasetSessions(datasetId: Long)
+
     @Transaction
     suspend fun insertDatasetWithUnits(
         dataset: EvaluationDatasetEntity,
@@ -26,10 +32,52 @@ interface EvaluationDatasetDao {
         return datasetId
     }
 
+    @Transaction
+    suspend fun insertSessionDatasetWithLinks(
+        dataset: EvaluationDatasetEntity,
+        linksFactory: (datasetId: Long) -> List<EvaluationDatasetSessionEntity>,
+    ): Long {
+        val datasetId = insertDataset(dataset)
+        val links = linksFactory(datasetId)
+        if (links.isNotEmpty()) {
+            insertDatasetSessions(links)
+        }
+        return datasetId
+    }
+
+    @Transaction
+    suspend fun replaceDatasetSessions(
+        datasetId: Long,
+        links: List<EvaluationDatasetSessionEntity>,
+    ) {
+        deleteDatasetSessions(datasetId)
+        if (links.isNotEmpty()) {
+            insertDatasetSessions(links)
+        }
+        deleteOrphanedContentUnitScoresForDataset(datasetId)
+    }
+
     @Query(
         """
         SELECT d.*,
-               (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id) AS unit_count
+               CASE
+                   WHEN d.source_type = 'SESSIONS' THEN
+                       (SELECT COUNT(*) FROM content_units cu
+                        INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
+                        WHERE eds.dataset_id = d.id)
+                   ELSE
+                       (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id)
+               END AS unit_count,
+               CASE
+                   WHEN d.source_type = 'SESSIONS' THEN
+                       (SELECT COUNT(*) FROM content_unit_ground_truth gt
+                        INNER JOIN content_units cu ON cu.id = gt.content_unit_id
+                        INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
+                        WHERE eds.dataset_id = d.id)
+                   ELSE
+                       (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id)
+               END AS labeled_unit_count,
+               (SELECT COUNT(*) FROM evaluation_dataset_sessions eds WHERE eds.dataset_id = d.id) AS session_count
         FROM evaluation_datasets d
         ORDER BY d.imported_at_millis DESC, d.id DESC
         """,
@@ -39,7 +87,24 @@ interface EvaluationDatasetDao {
     @Query(
         """
         SELECT d.*,
-               (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id) AS unit_count
+               CASE
+                   WHEN d.source_type = 'SESSIONS' THEN
+                       (SELECT COUNT(*) FROM content_units cu
+                        INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
+                        WHERE eds.dataset_id = d.id)
+                   ELSE
+                       (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id)
+               END AS unit_count,
+               CASE
+                   WHEN d.source_type = 'SESSIONS' THEN
+                       (SELECT COUNT(*) FROM content_unit_ground_truth gt
+                        INNER JOIN content_units cu ON cu.id = gt.content_unit_id
+                        INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
+                        WHERE eds.dataset_id = d.id)
+                   ELSE
+                       (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id)
+               END AS labeled_unit_count,
+               (SELECT COUNT(*) FROM evaluation_dataset_sessions eds WHERE eds.dataset_id = d.id) AS session_count
         FROM evaluation_datasets d
         WHERE d.id = :datasetId
         LIMIT 1
@@ -50,13 +115,48 @@ interface EvaluationDatasetDao {
     @Query(
         """
         SELECT d.*,
-               (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id) AS unit_count
+               CASE
+                   WHEN d.source_type = 'SESSIONS' THEN
+                       (SELECT COUNT(*) FROM content_units cu
+                        INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
+                        WHERE eds.dataset_id = d.id)
+                   ELSE
+                       (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id)
+               END AS unit_count,
+               CASE
+                   WHEN d.source_type = 'SESSIONS' THEN
+                       (SELECT COUNT(*) FROM content_unit_ground_truth gt
+                        INNER JOIN content_units cu ON cu.id = gt.content_unit_id
+                        INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
+                        WHERE eds.dataset_id = d.id)
+                   ELSE
+                       (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id)
+               END AS labeled_unit_count,
+               (SELECT COUNT(*) FROM evaluation_dataset_sessions eds WHERE eds.dataset_id = d.id) AS session_count
         FROM evaluation_datasets d
         WHERE d.id = :datasetId
         LIMIT 1
         """,
     )
     fun observeDatasetWithUnitCount(datasetId: Long): Flow<EvaluationDatasetWithUnitCount?>
+
+    @Query(
+        """
+        SELECT session_id FROM evaluation_dataset_sessions
+        WHERE dataset_id = :datasetId
+        ORDER BY session_id ASC
+        """,
+    )
+    fun observeSessionIdsForDataset(datasetId: Long): Flow<List<Long>>
+
+    @Query(
+        """
+        SELECT session_id FROM evaluation_dataset_sessions
+        WHERE dataset_id = :datasetId
+        ORDER BY session_id ASC
+        """,
+    )
+    suspend fun getSessionIdsForDataset(datasetId: Long): List<Long>
 
     @Query(
         """
@@ -99,6 +199,43 @@ interface EvaluationDatasetDao {
 
     @Query("DELETE FROM evaluation_scores WHERE dataset_id = :datasetId")
     suspend fun deleteScoresForDataset(datasetId: Long)
+
+    @Query(
+        """
+        SELECT * FROM evaluation_content_unit_scores
+        WHERE dataset_id = :datasetId
+        ORDER BY content_unit_id ASC, label ASC
+        """,
+    )
+    suspend fun getContentUnitScoresForDataset(datasetId: Long): List<EvaluationContentUnitScoreEntity>
+
+    @Query(
+        """
+        SELECT * FROM evaluation_content_unit_scores
+        WHERE dataset_id = :datasetId
+        ORDER BY content_unit_id ASC, label ASC
+        """,
+    )
+    fun observeContentUnitScoresForDataset(datasetId: Long): Flow<List<EvaluationContentUnitScoreEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertContentUnitScores(scores: List<EvaluationContentUnitScoreEntity>)
+
+    @Query("DELETE FROM evaluation_content_unit_scores WHERE dataset_id = :datasetId")
+    suspend fun deleteContentUnitScoresForDataset(datasetId: Long)
+
+    @Query(
+        """
+        DELETE FROM evaluation_content_unit_scores
+        WHERE dataset_id = :datasetId
+          AND content_unit_id NOT IN (
+              SELECT cu.id FROM content_units cu
+              INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
+              WHERE eds.dataset_id = :datasetId
+          )
+        """,
+    )
+    suspend fun deleteOrphanedContentUnitScoresForDataset(datasetId: Long)
 
     @Query(
         """

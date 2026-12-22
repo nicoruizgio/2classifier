@@ -1,7 +1,6 @@
 package com.screen.classifier.ui
 
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -26,19 +25,15 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -50,16 +45,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.screen.classifier.domain.ConfusionOutcome
 import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.Session
 import com.screen.classifier.domain.SessionClassificationDefaults
@@ -78,56 +69,15 @@ fun SessionDetailScreen(
     onCancelClassification: () -> Unit,
     onThresholdChanged: (Float) -> Unit,
     onSelectResultFilter: (ClassificationResultFilter) -> Unit,
-    onSetUnitGroundTruthLabels: (Long, List<String>) -> Unit,
-    onToggleUnitGroundTruthLabel: (Long, String) -> Unit,
-    onClearUnitGroundTruth: (Long) -> Unit,
-    onImportGroundTruthCsv: (Uri) -> Unit,
-    onOpenErrorDrillDown: (ConfusionOutcome, String?) -> Unit,
-    onCloseErrorDrillDown: () -> Unit,
-    onDrillDownOutcomeChanged: (ConfusionOutcome) -> Unit,
-    onDrillDownLabelChanged: (String?) -> Unit,
-    onDrillDownSearchQueryChanged: (String) -> Unit,
     onExportSessionToUri: (Uri) -> Unit,
     onShareSessionCsv: () -> Unit,
     onDismissExportFeedback: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activeDrillDown = uiState.drillDown
-    BackHandler(enabled = activeDrillDown != null) {
-        onCloseErrorDrillDown()
-    }
-
-    if (activeDrillDown != null) {
-        ErrorDrillDownView(
-            sourceName = "Session #${uiState.session?.id ?: ""}",
-            drillDown = activeDrillDown,
-            threshold = uiState.confidenceThreshold,
-            availableLabels = uiState.evaluationSummary?.perLabel?.map { it.label } ?: uiState.taggingLabels,
-            filteredUnits = uiState.drillDownUnits,
-            fpCount = uiState.drillDownFpCount,
-            fnCount = uiState.drillDownFnCount,
-            onClose = onCloseErrorDrillDown,
-            onThresholdChanged = onThresholdChanged,
-            onOutcomeChanged = onDrillDownOutcomeChanged,
-            onLabelChanged = onDrillDownLabelChanged,
-            onSearchQueryChanged = onDrillDownSearchQueryChanged,
-            modifier = modifier,
-        )
-        return
-    }
-
-    var editingUnit by remember { mutableStateOf<ClassifiedContentUnit?>(null) }
-
     val createCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv"),
     ) { uri ->
         if (uri != null) onExportSessionToUri(uri)
-    }
-
-    val importLabelsCsvLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) onImportGroundTruthCsv(uri)
     }
 
     LazyColumn(
@@ -143,25 +93,13 @@ fun SessionDetailScreen(
                     feedPostCount = uiState.feedPostCount,
                     reelCount = uiState.reelCount,
                     commentCount = uiState.commentCount,
-                    labeledCount = uiState.labeledUnitCount,
                     isExporting = uiState.isExporting,
-                    isImportingLabels = uiState.isImportingLabels,
                     onSaveCsv = {
                         createCsvLauncher.launch(
                             SessionCsvExporter.defaultSessionFileName(session.id),
                         )
                     },
                     onShareCsv = onShareSessionCsv,
-                    onImportLabelsCsv = {
-                        importLabelsCsvLauncher.launch(
-                            arrayOf(
-                                "text/csv",
-                                "text/comma-separated-values",
-                                "text/plain",
-                                "*/*",
-                            ),
-                        )
-                    },
                 )
             }
         }
@@ -246,39 +184,6 @@ fun SessionDetailScreen(
                     selectedFilter = uiState.resultFilter,
                     onThresholdChanged = onThresholdChanged,
                     onSelectFilter = onSelectResultFilter,
-                )
-            }
-        }
-
-        val evalSummary = uiState.evaluationSummary
-        if (evalSummary != null && evalSummary.evaluatedUnitCount > 0) {
-            item(key = "session_evaluation_metrics_header") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Session Evaluation Metrics",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "Computed on ${evalSummary.evaluatedUnitCount} labeled & scored unit(s) at threshold ${String.format(Locale.US, "%.2f", evalSummary.threshold)}. Tap FP or FN to inspect errors.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            items(
-                items = evalSummary.perLabel,
-                key = { metric -> "session_eval_metric_${metric.label}" },
-            ) { metric ->
-                LabelMetricsCard(
-                    metric = metric,
-                    onTapFalsePositives = {
-                        onOpenErrorDrillDown(ConfusionOutcome.FALSE_POSITIVE, metric.label)
-                    },
-                    onTapFalseNegatives = {
-                        onOpenErrorDrillDown(ConfusionOutcome.FALSE_NEGATIVE, metric.label)
-                    },
                 )
             }
         }
@@ -377,34 +282,9 @@ fun SessionDetailScreen(
                 ContentUnitCard(
                     classifiedUnit = item,
                     threshold = uiState.confidenceThreshold,
-                    taggingLabels = uiState.taggingLabels,
-                    onSetGroundTruthLabels = { labels ->
-                        onSetUnitGroundTruthLabels(item.unit.id, labels)
-                    },
-                    onToggleGroundTruthLabel = { label ->
-                        onToggleUnitGroundTruthLabel(item.unit.id, label)
-                    },
-                    onClearGroundTruth = {
-                        onClearUnitGroundTruth(item.unit.id)
-                    },
-                    onEditCustomLabels = {
-                        editingUnit = item
-                    },
                 )
             }
         }
-    }
-
-    val unitBeingEdited = editingUnit
-    if (unitBeingEdited != null) {
-        EditGroundTruthDialog(
-            unit = unitBeingEdited,
-            onSave = { labels ->
-                editingUnit = null
-                onSetUnitGroundTruthLabels(unitBeingEdited.unit.id, labels)
-            },
-            onDismiss = { editingUnit = null },
-        )
     }
 }
 
@@ -416,12 +296,9 @@ private fun SessionSummaryCard(
     feedPostCount: Int,
     reelCount: Int,
     commentCount: Int,
-    labeledCount: Int,
     isExporting: Boolean,
-    isImportingLabels: Boolean,
     onSaveCsv: () -> Unit,
     onShareCsv: () -> Unit,
-    onImportLabelsCsv: () -> Unit,
 ) {
     val nowMillis = System.currentTimeMillis()
     val startText = SessionFormatters.formatTimestamp(session.startedAtMillis)
@@ -452,7 +329,7 @@ private fun SessionSummaryCard(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Feed Posts: $feedPostCount · Reels: $reelCount · Comments: $commentCount · Ground Truth: $labeledCount/$totalCount",
+                text = "Feed Posts: $feedPostCount · Reels: $reelCount · Comments: $commentCount",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Medium,
             )
@@ -463,7 +340,7 @@ private fun SessionSummaryCard(
             ) {
                 Button(
                     onClick = onSaveCsv,
-                    enabled = !isExporting && !isImportingLabels,
+                    enabled = !isExporting,
                 ) {
                     Icon(
                         imageVector = Icons.Default.Download,
@@ -475,7 +352,7 @@ private fun SessionSummaryCard(
                 }
                 OutlinedButton(
                     onClick = onShareCsv,
-                    enabled = !isExporting && !isImportingLabels,
+                    enabled = !isExporting,
                 ) {
                     Icon(
                         imageVector = Icons.Default.Share,
@@ -484,18 +361,6 @@ private fun SessionSummaryCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Share CSV")
-                }
-                OutlinedButton(
-                    onClick = onImportLabelsCsv,
-                    enabled = !isExporting && !isImportingLabels && totalCount > 0,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FileUpload,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isImportingLabels) "Importing..." else "Import Labels CSV")
                 }
             }
         }
@@ -755,16 +620,9 @@ private fun RunStatusChip(status: SessionClassificationStatus) {
 private fun ContentUnitCard(
     classifiedUnit: ClassifiedContentUnit,
     threshold: Float,
-    taggingLabels: List<String>,
-    onSetGroundTruthLabels: (List<String>) -> Unit,
-    onToggleGroundTruthLabel: (String) -> Unit,
-    onClearGroundTruth: () -> Unit,
-    onEditCustomLabels: () -> Unit,
 ) {
     val unit = classifiedUnit.unit
     val capturedText = SessionFormatters.formatTimestamp(unit.capturedAtMillis)
-    val groundTruth = classifiedUnit.groundTruth
-    val isSingleLabelMode = taggingLabels.size == 1
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -867,90 +725,7 @@ private fun ContentUnitCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider()
             Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (groundTruth == null) {
-                        "Ground Truth: Unlabeled"
-                    } else if (groundTruth.labels.isEmpty()) {
-                        "Ground Truth: Negative"
-                    } else {
-                        "Ground Truth: ${groundTruth.labels.joinToString(", ")}"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = if (groundTruth != null) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (groundTruth != null) {
-                        TextButton(onClick = onClearGroundTruth) {
-                            Text("Clear", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                    IconButton(
-                        onClick = onEditCustomLabels,
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit ground-truth labels",
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (isSingleLabelMode) {
-                    val primaryLabel = taggingLabels.single()
-                    val isMarkedPositive = groundTruth != null &&
-                        groundTruth.labels.any { it.equals(primaryLabel, ignoreCase = true) }
-                    val isMarkedNegative = groundTruth != null && groundTruth.labels.isEmpty()
-
-                    FilterChip(
-                        selected = isMarkedPositive,
-                        onClick = { onSetGroundTruthLabels(listOf(primaryLabel)) },
-                        label = { Text(primaryLabel) },
-                    )
-                    FilterChip(
-                        selected = isMarkedNegative,
-                        onClick = { onSetGroundTruthLabels(emptyList()) },
-                        label = { Text("Not $primaryLabel") },
-                    )
-                } else {
-                    val isMarkedNegative = groundTruth != null && groundTruth.labels.isEmpty()
-                    taggingLabels.forEach { label ->
-                        val isSelected = groundTruth != null &&
-                            groundTruth.labels.any { it.equals(label, ignoreCase = true) }
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { onToggleGroundTruthLabel(label) },
-                            label = { Text(label) },
-                        )
-                    }
-                    FilterChip(
-                        selected = isMarkedNegative,
-                        onClick = { onSetGroundTruthLabels(emptyList()) },
-                        label = { Text("None") },
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
 
             Text(
                 text = "Unit #${unit.id} · Captured: $capturedText",
@@ -959,52 +734,4 @@ private fun ContentUnitCard(
             )
         }
     }
-}
-
-@Composable
-private fun EditGroundTruthDialog(
-    unit: ClassifiedContentUnit,
-    onSave: (List<String>) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var labelsText by remember(unit.unit.id, unit.groundTruth) {
-        mutableStateOf(unit.groundTruthLabels.joinToString(", "))
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Edit Ground-Truth Labels") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Enter comma- or semicolon-separated label names. Leave empty to mark this unit as explicitly negative.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = labelsText,
-                    onValueChange = { labelsText = it },
-                    label = { Text("Ground-truth labels") },
-                    placeholder = { Text("e.g. political, economy") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val parsed = SessionClassificationDefaults.parseCandidateLabels(labelsText)
-                    onSave(parsed)
-                },
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        },
-    )
 }

@@ -93,7 +93,6 @@ class SessionCsvExporterTest {
             session1Units[0].id to SessionUnitExportMetadata(
                 predictedLabels = listOf("political", "economy"),
                 labelScores = mapOf("political" to 0.91234f, "economy" to 0.785f),
-                groundTruthLabels = listOf("political"),
             ),
         )
 
@@ -112,7 +111,6 @@ class SessionCsvExporterTest {
                 "text",
                 "predicted_labels",
                 "scores",
-                "ground_truth_labels",
             ),
             rows[0],
         )
@@ -127,7 +125,7 @@ class SessionCsvExporterTest {
         assertEquals("Breaking: \"Tax Reform\", says PM!\nLine 2 with café & emoji 🗳️", rows[1][6])
         assertEquals("political;economy", rows[1][7])
         assertEquals("economy=0.7850;political=0.9123", rows[1][8])
-        assertEquals("political", rows[1][9])
+        assertEquals(9, rows[1].size)
 
         // Row 2: sponsored Reel with comma in text
         assertEquals(session1Units[1].id.toString(), rows[2][0])
@@ -137,7 +135,7 @@ class SessionCsvExporterTest {
         assertEquals("Sponsored reel, check link in bio", rows[2][6])
         assertEquals("", rows[2][7])
         assertEquals("", rows[2][8])
-        assertEquals("", rows[2][9])
+        assertEquals(9, rows[2].size)
 
         // Row 3: Comment with null author
         assertEquals(session1Units[2].id.toString(), rows[3][0])

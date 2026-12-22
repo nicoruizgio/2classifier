@@ -108,6 +108,8 @@ class MainActivity : ComponentActivity() {
                 val evaluationDatasetsViewModel: EvaluationDatasetsViewModel = viewModel(
                     factory = EvaluationDatasetsViewModel.Factory(
                         repository = app.evaluationDatasetRepository,
+                        sessionRepository = app.sessionRepository,
+                        sessionClassificationRepository = app.sessionClassificationRepository,
                         workScheduler = app.evaluationWorkScheduler,
                         classifierManager = app.classifierManager,
                     ),
@@ -242,7 +244,6 @@ class MainActivity : ComponentActivity() {
                                         sessionRepository = app.sessionRepository,
                                         contentUnitRepository = app.contentUnitRepository,
                                         classificationRepository = app.sessionClassificationRepository,
-                                        groundTruthRepository = app.groundTruthRepository,
                                         workScheduler = app.sessionClassificationScheduler,
                                         classifierManager = app.classifierManager,
                                         csvExporter = app.sessionCsvExporter,
@@ -258,17 +259,6 @@ class MainActivity : ComponentActivity() {
                                     onCancelClassification = detailViewModel::cancelClassification,
                                     onThresholdChanged = detailViewModel::updateConfidenceThreshold,
                                     onSelectResultFilter = detailViewModel::selectResultFilter,
-                                    onSetUnitGroundTruthLabels = detailViewModel::setUnitGroundTruthLabels,
-                                    onToggleUnitGroundTruthLabel = detailViewModel::toggleUnitGroundTruthLabel,
-                                    onClearUnitGroundTruth = detailViewModel::clearUnitGroundTruth,
-                                    onImportGroundTruthCsv = { uri ->
-                                        detailViewModel.importGroundTruthCsv(this, uri)
-                                    },
-                                    onOpenErrorDrillDown = detailViewModel::openErrorDrillDown,
-                                    onCloseErrorDrillDown = detailViewModel::closeErrorDrillDown,
-                                    onDrillDownOutcomeChanged = detailViewModel::updateDrillDownOutcome,
-                                    onDrillDownLabelChanged = detailViewModel::updateDrillDownLabel,
-                                    onDrillDownSearchQueryChanged = detailViewModel::updateDrillDownSearchQuery,
                                     onExportSessionToUri = { uri ->
                                         detailViewModel.exportSessionToUri(this, uri)
                                     },
@@ -307,6 +297,7 @@ class MainActivity : ComponentActivity() {
                                     factory = EvaluationDatasetDetailViewModel.Factory(
                                         datasetId = activeDatasetId,
                                         repository = app.evaluationDatasetRepository,
+                                        sessionRepository = app.sessionRepository,
                                         workScheduler = app.evaluationWorkScheduler,
                                         classifierManager = app.classifierManager,
                                         csvExporter = app.evaluationCsvExporter,
@@ -316,6 +307,11 @@ class MainActivity : ComponentActivity() {
                                 EvaluationDatasetDetailScreen(
                                     uiState = detailUiState,
                                     onThresholdChanged = detailViewModel::updateConfidenceThreshold,
+                                    onOpenEditSessionsDialog = detailViewModel::openEditSessionsDialog,
+                                    onDismissEditSessionsDialog = detailViewModel::dismissEditSessionsDialog,
+                                    onToggleEditSessionSelection = detailViewModel::toggleEditSessionSelection,
+                                    onToggleEditSelectAllSessions = detailViewModel::toggleEditSelectAllSessions,
+                                    onConfirmEditSessions = detailViewModel::confirmEditSessions,
                                     onOpenErrorDrillDown = detailViewModel::openErrorDrillDown,
                                     onCloseErrorDrillDown = detailViewModel::closeErrorDrillDown,
                                     onDrillDownOutcomeChanged = detailViewModel::updateDrillDownOutcome,
@@ -347,6 +343,13 @@ class MainActivity : ComponentActivity() {
                                     onUpdatePendingName = evaluationDatasetsViewModel::updatePendingDatasetName,
                                     onConfirmImport = evaluationDatasetsViewModel::confirmImport,
                                     onDismissPendingImport = evaluationDatasetsViewModel::dismissPendingImport,
+                                    onOpenAddSessionsDialog = evaluationDatasetsViewModel::openAddSessionsDialog,
+                                    onDismissAddSessionsDialog = evaluationDatasetsViewModel::dismissAddSessionsDialog,
+                                    onToggleSessionSelection = evaluationDatasetsViewModel::toggleSessionSelection,
+                                    onToggleSelectAllSessions = evaluationDatasetsViewModel::toggleSelectAllSessions,
+                                    onUpdateAddSessionsName = evaluationDatasetsViewModel::updateAddSessionsDatasetName,
+                                    onUpdateAddSessionsCandidateLabels = evaluationDatasetsViewModel::updateAddSessionsCandidateLabels,
+                                    onConfirmCreateSessionDataset = evaluationDatasetsViewModel::confirmCreateSessionDataset,
                                     onSelectDataset = { datasetId ->
                                         selectedDatasetId = datasetId
                                     },

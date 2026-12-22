@@ -54,6 +54,24 @@ class SessionClassificationRepository(
         return dao.getScoresForRuns(latestRuns.map { it.id }).map { it.toDomain() }
     }
 
+    suspend fun getLatestLabelsForSessions(sessionIds: Collection<Long>): List<String> {
+        if (sessionIds.isEmpty()) return emptyList()
+        val idSet = sessionIds.toSet()
+        val latestRuns = dao.getLatestRunPerSession()
+            .filter { it.sessionId in idSet }
+            .sortedByDescending { it.createdAtMillis }
+        val unique = LinkedHashMap<String, String>()
+        latestRuns.forEach { run ->
+            LabelListCodec.decode(run.labels).forEach { label ->
+                val trimmed = label.trim()
+                if (trimmed.isNotEmpty()) {
+                    unique.putIfAbsent(trimmed.lowercase(), trimmed)
+                }
+            }
+        }
+        return unique.values.toList()
+    }
+
     suspend fun createQueuedRun(
         sessionId: Long,
         modelName: String,

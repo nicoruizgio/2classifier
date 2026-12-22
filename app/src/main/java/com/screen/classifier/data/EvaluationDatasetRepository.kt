@@ -2,16 +2,20 @@ package com.screen.classifier.data
 
 import com.screen.classifier.classifier.LabelScore
 import com.screen.classifier.classifier.ZeroShotClassifier
+import com.screen.classifier.data.local.EvaluationContentUnitScoreEntity
 import com.screen.classifier.data.local.EvaluationDatasetDao
 import com.screen.classifier.data.local.EvaluationDatasetEntity
+import com.screen.classifier.data.local.EvaluationDatasetSessionEntity
 import com.screen.classifier.data.local.EvaluationScoreEntity
 import com.screen.classifier.data.local.EvaluationUnitEntity
 import com.screen.classifier.data.local.LabelListCodec
 import com.screen.classifier.domain.Clock
 import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.EvaluationDataset
+import com.screen.classifier.domain.EvaluationDatasetSourceType
 import com.screen.classifier.domain.EvaluationScore
 import com.screen.classifier.domain.EvaluationUnit
+import com.screen.classifier.domain.SessionClassificationDefaults
 import com.screen.classifier.domain.SystemClock
 import com.screen.classifier.evaluation.ParsedEvaluationDataset
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +37,12 @@ class EvaluationDatasetRepository(
     suspend fun getDataset(datasetId: Long): EvaluationDataset? =
         dao.getDatasetWithUnitCount(datasetId)?.toDomain()
 
+    fun observeDatasetSessionIds(datasetId: Long): Flow<List<Long>> =
+        dao.observeSessionIdsForDataset(datasetId)
+
+    suspend fun getDatasetSessionIds(datasetId: Long): List<Long> =
+        dao.getSessionIdsForDataset(datasetId)
+
     suspend fun getUnits(datasetId: Long): List<EvaluationUnit> =
         dao.getUnitsForDataset(datasetId).map { it.toDomain() }
 
@@ -46,6 +56,14 @@ class EvaluationDatasetRepository(
 
     fun observeScores(datasetId: Long): Flow<List<EvaluationScore>> =
         dao.observeScoresForDataset(datasetId).map { list ->
+            list.map { it.toDomain() }
+        }
+
+    suspend fun getSessionDatasetScores(datasetId: Long): List<EvaluationScore> =
+        dao.getContentUnitScoresForDataset(datasetId).map { it.toDomain() }
+
+    fun observeSessionDatasetScores(datasetId: Long): Flow<List<EvaluationScore>> =
+        dao.observeContentUnitScoresForDataset(datasetId).map { list ->
             list.map { it.toDomain() }
         }
 
@@ -71,6 +89,7 @@ class EvaluationDatasetRepository(
             classifiedUnitCount = 0,
             classifiedAtMillis = null,
             lastError = null,
+            sourceType = EvaluationDatasetSourceType.CSV.name,
         )
         return dao.insertDatasetWithUnits(entity) { datasetId ->
             parsed.units.map { unit ->
@@ -82,6 +101,64 @@ class EvaluationDatasetRepository(
                 )
             }
         }
+    }
+
+    suspend fun createSessionDataset(
+        name: String,
+        sessionIds: List<Long>,
+        candidateLabels: List<String>,
+        hypothesisTemplate: String = ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE,
+    ): Long {
+        val distinctSessionIds = sessionIds.distinct()
+        require(distinctSessionIds.isNotEmpty()) {
+            "Select at least one Session to create an Evaluation Dataset."
+        }
+        val cleanName = name.trim().ifEmpty { "Session Evaluation Dataset" }
+        val cleanLabels = candidateLabels
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .ifEmpty { SessionClassificationDefaults.DEFAULT_CANDIDATE_LABELS }
+        val cleanTemplate = hypothesisTemplate.trim().ifEmpty {
+            ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE
+        }
+        val now = clock.nowMillis()
+        val entity = EvaluationDatasetEntity(
+            name = cleanName,
+            sourceFileName = null,
+            importedAtMillis = now,
+            candidateLabels = LabelListCodec.encode(cleanLabels),
+            hypothesisTemplate = cleanTemplate,
+            classificationStatus = EvaluationClassificationStatus.NOT_CLASSIFIED.name,
+            classifiedUnitCount = 0,
+            classifiedAtMillis = null,
+            lastError = null,
+            sourceType = EvaluationDatasetSourceType.SESSIONS.name,
+        )
+        return dao.insertSessionDatasetWithLinks(entity) { datasetId ->
+            distinctSessionIds.map { sessionId ->
+                EvaluationDatasetSessionEntity(
+                    datasetId = datasetId,
+                    sessionId = sessionId,
+                    addedAtMillis = now,
+                )
+            }
+        }
+    }
+
+    suspend fun updateDatasetSessions(
+        datasetId: Long,
+        sessionIds: List<Long>,
+    ) {
+        val now = clock.nowMillis()
+        val links = sessionIds.distinct().map { sessionId ->
+            EvaluationDatasetSessionEntity(
+                datasetId = datasetId,
+                sessionId = sessionId,
+                addedAtMillis = now,
+            )
+        }
+        dao.replaceDatasetSessions(datasetId, links)
     }
 
     suspend fun markQueued(datasetId: Long) {
@@ -97,6 +174,7 @@ class EvaluationDatasetRepository(
 
     suspend fun beginClassificationRun(datasetId: Long) {
         dao.deleteScoresForDataset(datasetId)
+        dao.deleteContentUnitScoresForDataset(datasetId)
         dao.updateClassificationState(
             datasetId = datasetId,
             status = EvaluationClassificationStatus.RUNNING.name,
@@ -124,6 +202,31 @@ class EvaluationDatasetRepository(
         }
         if (entities.isNotEmpty()) {
             dao.upsertScores(entities)
+        }
+        dao.updateClassifiedUnitCount(
+            datasetId = datasetId,
+            classifiedUnitCount = completedUnitsCount,
+        )
+    }
+
+    suspend fun recordSessionUnitScores(
+        datasetId: Long,
+        contentUnitId: Long,
+        scores: List<LabelScore>,
+        completedUnitsCount: Int,
+        scoredAtMillis: Long = clock.nowMillis(),
+    ) {
+        val entities = scores.map { score ->
+            EvaluationContentUnitScoreEntity(
+                datasetId = datasetId,
+                contentUnitId = contentUnitId,
+                label = score.label,
+                probability = score.probability,
+                scoredAtMillis = scoredAtMillis,
+            )
+        }
+        if (entities.isNotEmpty()) {
+            dao.upsertContentUnitScores(entities)
         }
         dao.updateClassifiedUnitCount(
             datasetId = datasetId,

@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.EvaluationDataset
+import com.screen.classifier.domain.EvaluationDatasetSourceType
 
 @Entity(tableName = "evaluation_datasets")
 data class EvaluationDatasetEntity(
@@ -28,6 +29,8 @@ data class EvaluationDatasetEntity(
     val classifiedAtMillis: Long? = null,
     @ColumnInfo(name = "last_error")
     val lastError: String? = null,
+    @ColumnInfo(name = "source_type", defaultValue = "'CSV'")
+    val sourceType: String = EvaluationDatasetSourceType.CSV.name,
 )
 
 data class EvaluationDatasetWithUnitCount(
@@ -51,8 +54,14 @@ data class EvaluationDatasetWithUnitCount(
     val classifiedAtMillis: Long?,
     @ColumnInfo(name = "last_error")
     val lastError: String?,
+    @ColumnInfo(name = "source_type")
+    val sourceType: String,
     @ColumnInfo(name = "unit_count")
     val unitCount: Int,
+    @ColumnInfo(name = "labeled_unit_count")
+    val labeledUnitCount: Int,
+    @ColumnInfo(name = "session_count")
+    val sessionCount: Int,
 ) {
     fun toDomain(): EvaluationDataset = EvaluationDataset(
         id = id,
@@ -66,6 +75,9 @@ data class EvaluationDatasetWithUnitCount(
         classifiedUnitCount = classifiedUnitCount,
         classifiedAtMillis = classifiedAtMillis,
         lastError = lastError,
+        sourceType = EvaluationDatasetSourceType.fromStorageValue(sourceType),
+        sessionCount = sessionCount,
+        labeledUnitCount = labeledUnitCount,
     )
 }
 

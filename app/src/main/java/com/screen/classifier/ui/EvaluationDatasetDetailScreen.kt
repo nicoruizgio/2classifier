@@ -28,11 +28,13 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -68,6 +70,11 @@ import java.util.Locale
 fun EvaluationDatasetDetailScreen(
     uiState: EvaluationDatasetDetailUiState,
     onThresholdChanged: (Float) -> Unit,
+    onOpenEditSessionsDialog: () -> Unit,
+    onDismissEditSessionsDialog: () -> Unit,
+    onToggleEditSessionSelection: (Long) -> Unit,
+    onToggleEditSelectAllSessions: () -> Unit,
+    onConfirmEditSessions: () -> Unit,
     onOpenErrorDrillDown: (ConfusionOutcome, String?) -> Unit,
     onCloseErrorDrillDown: () -> Unit,
     onDrillDownOutcomeChanged: (ConfusionOutcome) -> Unit,
@@ -144,6 +151,7 @@ fun EvaluationDatasetDetailScreen(
             EvaluationDatasetHeaderCard(
                 dataset = dataset,
                 isModelConfigured = uiState.isModelConfigured,
+                onEditSessions = onOpenEditSessionsDialog,
                 onRunClassification = onRunClassification,
                 onCancelClassification = onCancelClassification,
             )
@@ -273,12 +281,59 @@ fun EvaluationDatasetDetailScreen(
             }
         }
     }
+
+    val editSessions = uiState.editSessionsDialog
+    if (editSessions != null) {
+        val allSelected = uiState.availableSessions.isNotEmpty() &&
+            uiState.availableSessions.all { it.id in editSessions.selectedSessionIds }
+        AlertDialog(
+            onDismissRequest = { if (!editSessions.isSaving) onDismissEditSessionsDialog() },
+            title = { Text("Edit Sessions") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SessionMultiSelectList(
+                        sessions = uiState.availableSessions,
+                        selectedSessionIds = editSessions.selectedSessionIds,
+                        allSelected = allSelected,
+                        enabled = !editSessions.isSaving,
+                        onToggleSelectAll = onToggleEditSelectAllSessions,
+                        onToggleSession = onToggleEditSessionSelection,
+                    )
+                    if (!editSessions.errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = editSessions.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onConfirmEditSessions,
+                    enabled = !editSessions.isSaving,
+                ) {
+                    Text(if (editSessions.isSaving) "Saving..." else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissEditSessionsDialog,
+                    enabled = !editSessions.isSaving,
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EvaluationDatasetHeaderCard(
     dataset: EvaluationDataset,
     isModelConfigured: Boolean,
+    onEditSessions: () -> Unit,
     onRunClassification: () -> Unit,
     onCancelClassification: () -> Unit,
 ) {
@@ -289,11 +344,17 @@ private fun EvaluationDatasetHeaderCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = dataset.name,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = dataset.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                DatasetSourceBadge(dataset = dataset)
+            }
 
             if (!dataset.sourceFileName.isNullOrBlank()) {
                 Text(
@@ -304,7 +365,7 @@ private fun EvaluationDatasetHeaderCard(
             }
 
             Text(
-                text = "$unitLabel · Imported ${SessionFormatters.formatTimestamp(dataset.importedAtMillis)}",
+                text = "$unitLabel · Labeled: ${dataset.labeledUnitCount}/${dataset.unitCount} · ${if (dataset.isSessionBacked) "Created" else "Imported"} ${SessionFormatters.formatTimestamp(dataset.importedAtMillis)}",
                 style = MaterialTheme.typography.bodySmall,
             )
 
@@ -339,7 +400,10 @@ private fun EvaluationDatasetHeaderCard(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 if (dataset.classificationStatus.isInProgress) {
                     OutlinedButton(onClick = onCancelClassification) {
                         Icon(
@@ -356,7 +420,7 @@ private fun EvaluationDatasetHeaderCard(
                         dataset.classificationStatus == EvaluationClassificationStatus.CANCELLED
                     OutlinedButton(
                         onClick = onRunClassification,
-                        enabled = isModelConfigured,
+                        enabled = isModelConfigured && dataset.unitCount > 0,
                     ) {
                         Icon(
                             imageVector = if (isRerun) Icons.Default.Refresh else Icons.Default.PlayArrow,
@@ -365,6 +429,17 @@ private fun EvaluationDatasetHeaderCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(if (isRerun) "Re-run Classifier" else "Run Classifier")
+                    }
+                }
+                if (dataset.isSessionBacked) {
+                    OutlinedButton(onClick = onEditSessions) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Edit Sessions")
                     }
                 }
             }

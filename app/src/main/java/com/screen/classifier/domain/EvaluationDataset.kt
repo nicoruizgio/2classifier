@@ -2,6 +2,16 @@ package com.screen.classifier.domain
 
 import com.screen.classifier.classifier.ZeroShotClassifier
 
+enum class EvaluationDatasetSourceType {
+    CSV,
+    SESSIONS;
+
+    companion object {
+        fun fromStorageValue(raw: String): EvaluationDatasetSourceType =
+            entries.firstOrNull { it.name == raw } ?: CSV
+    }
+}
+
 enum class EvaluationClassificationStatus {
     NOT_CLASSIFIED,
     QUEUED,
@@ -31,7 +41,13 @@ data class EvaluationDataset(
     val classifiedUnitCount: Int = 0,
     val classifiedAtMillis: Long? = null,
     val lastError: String? = null,
+    val sourceType: EvaluationDatasetSourceType = EvaluationDatasetSourceType.CSV,
+    val sessionCount: Int = 0,
+    val labeledUnitCount: Int = unitCount,
 ) {
+    val isSessionBacked: Boolean
+        get() = sourceType == EvaluationDatasetSourceType.SESSIONS
+
     val progressFraction: Float
         get() = if (unitCount <= 0) 0f else (classifiedUnitCount.toFloat() / unitCount.toFloat()).coerceIn(0f, 1f)
 }

@@ -10,7 +10,11 @@ import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.ClassifierStatus
 import com.screen.classifier.classifier.ZeroShotClassifier
 import com.screen.classifier.data.EvaluationDatasetRepository
+import com.screen.classifier.data.SessionClassificationRepository
+import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.domain.EvaluationDataset
+import com.screen.classifier.domain.Session
+import com.screen.classifier.domain.SessionClassificationDefaults
 import com.screen.classifier.evaluation.EvaluationCsvParseResult
 import com.screen.classifier.evaluation.EvaluationCsvParser
 import com.screen.classifier.evaluation.EvaluationWorkScheduler
@@ -31,13 +35,24 @@ data class PendingCsvImport(
     val parsed: ParsedEvaluationDataset,
 )
 
+data class AddSessionsDialogState(
+    val selectedSessionIds: Set<Long> = emptySet(),
+    val datasetName: String = "",
+    val candidateLabelsText: String = SessionClassificationDefaults.DEFAULT_CANDIDATE_LABELS_TEXT,
+    val hasManuallyEditedLabels: Boolean = false,
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+)
+
 data class EvaluationDatasetsUiState(
     val datasets: List<EvaluationDataset> = emptyList(),
+    val availableSessions: List<Session> = emptyList(),
     val isModelConfigured: Boolean = false,
     val classifierStatus: ClassifierStatus = ClassifierStatus.NotConfigured,
     val isParsingFile: Boolean = false,
     val isSavingImport: Boolean = false,
     val pendingImport: PendingCsvImport? = null,
+    val addSessionsDialog: AddSessionsDialogState? = null,
     val errorMessage: String? = null,
     val statusMessage: String? = null,
 )
@@ -46,12 +61,15 @@ private data class EvaluationInteractionState(
     val isParsingFile: Boolean = false,
     val isSavingImport: Boolean = false,
     val pendingImport: PendingCsvImport? = null,
+    val addSessionsDialog: AddSessionsDialogState? = null,
     val errorMessage: String? = null,
     val statusMessage: String? = null,
 )
 
 class EvaluationDatasetsViewModel(
     private val repository: EvaluationDatasetRepository,
+    private val sessionRepository: SessionRepository,
+    private val sessionClassificationRepository: SessionClassificationRepository,
     private val workScheduler: EvaluationWorkScheduler,
     private val classifierManager: ClassifierManager,
 ) : ViewModel() {
@@ -60,17 +78,20 @@ class EvaluationDatasetsViewModel(
 
     val uiState: StateFlow<EvaluationDatasetsUiState> = combine(
         repository.observeDatasets(),
+        sessionRepository.observeSessions(),
         classifierManager.modelStore.snapshot,
         classifierManager.status,
         interaction,
-    ) { datasets, storage, classifierStatus, ui ->
+    ) { datasets, sessions, storage, classifierStatus, ui ->
         EvaluationDatasetsUiState(
             datasets = datasets,
+            availableSessions = sessions,
             isModelConfigured = storage.isComplete,
             classifierStatus = classifierStatus,
             isParsingFile = ui.isParsingFile,
             isSavingImport = ui.isSavingImport,
             pendingImport = ui.pendingImport,
+            addSessionsDialog = ui.addSessionsDialog,
             errorMessage = ui.errorMessage,
             statusMessage = ui.statusMessage,
         )
@@ -86,6 +107,196 @@ class EvaluationDatasetsViewModel(
     fun refreshModelStatus() {
         viewModelScope.launch {
             classifierManager.refreshStorage()
+        }
+    }
+
+    fun openAddSessionsDialog() {
+        interaction.update {
+            it.copy(
+                addSessionsDialog = AddSessionsDialogState(),
+                errorMessage = null,
+                statusMessage = null,
+            )
+        }
+    }
+
+    fun dismissAddSessionsDialog() {
+        interaction.update { it.copy(addSessionsDialog = null) }
+    }
+
+    fun toggleSessionSelection(sessionId: Long) {
+        var updatedIds: Set<Long>? = null
+        var shouldRefreshLabels = false
+        interaction.update { current ->
+            val dialog = current.addSessionsDialog ?: return@update current
+            val nextIds = if (sessionId in dialog.selectedSessionIds) {
+                dialog.selectedSessionIds - sessionId
+            } else {
+                dialog.selectedSessionIds + sessionId
+            }
+            updatedIds = nextIds
+            shouldRefreshLabels = !dialog.hasManuallyEditedLabels
+            current.copy(
+                addSessionsDialog = dialog.copy(
+                    selectedSessionIds = nextIds,
+                    errorMessage = null,
+                ),
+            )
+        }
+        val ids = updatedIds
+        if (shouldRefreshLabels && ids != null) {
+            refreshPreFilledCandidateLabels(ids)
+        }
+    }
+
+    fun toggleSelectAllSessions() {
+        val currentSessionIds = uiState.value.availableSessions.map { it.id }.toSet()
+        var updatedIds: Set<Long>? = null
+        var shouldRefreshLabels = false
+        interaction.update { current ->
+            val dialog = current.addSessionsDialog ?: return@update current
+            val allSelected = currentSessionIds.isNotEmpty() &&
+                currentSessionIds.all { it in dialog.selectedSessionIds }
+            val nextIds = if (allSelected) emptySet() else currentSessionIds
+            updatedIds = nextIds
+            shouldRefreshLabels = !dialog.hasManuallyEditedLabels
+            current.copy(
+                addSessionsDialog = dialog.copy(
+                    selectedSessionIds = nextIds,
+                    errorMessage = null,
+                ),
+            )
+        }
+        val ids = updatedIds
+        if (shouldRefreshLabels && ids != null) {
+            refreshPreFilledCandidateLabels(ids)
+        }
+    }
+
+    fun updateAddSessionsDatasetName(name: String) {
+        interaction.update { current ->
+            val dialog = current.addSessionsDialog ?: return@update current
+            current.copy(
+                addSessionsDialog = dialog.copy(
+                    datasetName = name,
+                    errorMessage = null,
+                ),
+            )
+        }
+    }
+
+    fun updateAddSessionsCandidateLabels(text: String) {
+        interaction.update { current ->
+            val dialog = current.addSessionsDialog ?: return@update current
+            current.copy(
+                addSessionsDialog = dialog.copy(
+                    candidateLabelsText = text,
+                    hasManuallyEditedLabels = true,
+                    errorMessage = null,
+                ),
+            )
+        }
+    }
+
+    fun confirmCreateSessionDataset() {
+        val dialog = interaction.value.addSessionsDialog ?: return
+        val cleanName = dialog.datasetName.trim()
+        val labels = SessionClassificationDefaults.parseCandidateLabels(dialog.candidateLabelsText)
+
+        if (dialog.selectedSessionIds.isEmpty()) {
+            interaction.update {
+                it.copy(
+                    addSessionsDialog = dialog.copy(
+                        errorMessage = "Select at least one Session.",
+                    ),
+                )
+            }
+            return
+        }
+        if (cleanName.isEmpty()) {
+            interaction.update {
+                it.copy(
+                    addSessionsDialog = dialog.copy(
+                        errorMessage = "Enter a name for the Evaluation Dataset.",
+                    ),
+                )
+            }
+            return
+        }
+        if (labels.isEmpty()) {
+            interaction.update {
+                it.copy(
+                    addSessionsDialog = dialog.copy(
+                        errorMessage = "Enter at least one candidate label.",
+                    ),
+                )
+            }
+            return
+        }
+
+        val selectedIds = dialog.selectedSessionIds.sorted()
+        viewModelScope.launch {
+            interaction.update { current ->
+                current.copy(
+                    addSessionsDialog = current.addSessionsDialog?.copy(
+                        isSaving = true,
+                        errorMessage = null,
+                    ),
+                )
+            }
+            val result = runCatching {
+                repository.createSessionDataset(
+                    name = cleanName,
+                    sessionIds = selectedIds,
+                    candidateLabels = labels,
+                    hypothesisTemplate = ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE,
+                )
+            }
+            interaction.update { current ->
+                result.fold(
+                    onSuccess = {
+                        val sessionLabel = if (selectedIds.size == 1) "1 Session" else "${selectedIds.size} Sessions"
+                        current.copy(
+                            addSessionsDialog = null,
+                            errorMessage = null,
+                            statusMessage = "Created '$cleanName' from $sessionLabel.",
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            addSessionsDialog = current.addSessionsDialog?.copy(
+                                isSaving = false,
+                                errorMessage = err.message ?: "Failed to create Evaluation Dataset.",
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    private fun refreshPreFilledCandidateLabels(selectedIds: Set<Long>) {
+        viewModelScope.launch {
+            val inferred = if (selectedIds.isEmpty()) {
+                emptyList()
+            } else {
+                sessionClassificationRepository.getLatestLabelsForSessions(selectedIds)
+            }
+            val nextText = if (inferred.isEmpty()) {
+                SessionClassificationDefaults.DEFAULT_CANDIDATE_LABELS_TEXT
+            } else {
+                inferred.joinToString(", ")
+            }
+            interaction.update { current ->
+                val dialog = current.addSessionsDialog ?: return@update current
+                if (dialog.hasManuallyEditedLabels || dialog.selectedSessionIds != selectedIds) {
+                    current
+                } else {
+                    current.copy(
+                        addSessionsDialog = dialog.copy(candidateLabelsText = nextText),
+                    )
+                }
+            }
         }
     }
 
@@ -247,6 +458,8 @@ class EvaluationDatasetsViewModel(
 
     class Factory(
         private val repository: EvaluationDatasetRepository,
+        private val sessionRepository: SessionRepository,
+        private val sessionClassificationRepository: SessionClassificationRepository,
         private val workScheduler: EvaluationWorkScheduler,
         private val classifierManager: ClassifierManager,
     ) : ViewModelProvider.Factory {
@@ -257,6 +470,8 @@ class EvaluationDatasetsViewModel(
             }
             return EvaluationDatasetsViewModel(
                 repository = repository,
+                sessionRepository = sessionRepository,
+                sessionClassificationRepository = sessionClassificationRepository,
                 workScheduler = workScheduler,
                 classifierManager = classifierManager,
             ) as T

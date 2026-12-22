@@ -3,6 +3,7 @@ package com.screen.classifier.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -13,12 +14,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
@@ -32,7 +37,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,6 +60,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.EvaluationDataset
+import com.screen.classifier.domain.Session
+import com.screen.classifier.domain.SessionClassificationDefaults
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -62,6 +71,13 @@ fun EvaluationDatasetsScreen(
     onUpdatePendingName: (String) -> Unit,
     onConfirmImport: () -> Unit,
     onDismissPendingImport: () -> Unit,
+    onOpenAddSessionsDialog: () -> Unit,
+    onDismissAddSessionsDialog: () -> Unit,
+    onToggleSessionSelection: (Long) -> Unit,
+    onToggleSelectAllSessions: () -> Unit,
+    onUpdateAddSessionsName: (String) -> Unit,
+    onUpdateAddSessionsCandidateLabels: (String) -> Unit,
+    onConfirmCreateSessionDataset: () -> Unit,
     onSelectDataset: (Long) -> Unit,
     onRunClassification: (Long) -> Unit,
     onCancelClassification: (Long) -> Unit,
@@ -82,10 +98,11 @@ fun EvaluationDatasetsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "import_header_card") {
-            ImportEvaluationDatasetCard(
+        item(key = "create_dataset_header_card") {
+            CreateEvaluationDatasetCard(
                 isParsingFile = uiState.isParsingFile,
-                onImportClick = {
+                hasSessions = uiState.availableSessions.isNotEmpty(),
+                onImportCsvClick = {
                     csvPicker.launch(
                         arrayOf(
                             "text/csv",
@@ -95,6 +112,7 @@ fun EvaluationDatasetsScreen(
                         ),
                     )
                 },
+                onAddSessionsClick = onOpenAddSessionsDialog,
             )
         }
 
@@ -204,13 +222,13 @@ fun EvaluationDatasetsScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "No Evaluation Datasets imported yet",
+                            text = "No Evaluation Datasets yet",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Import a UTF-8 CSV file with 'text' and 'labels' columns to benchmark the on-device classifier.",
+                            text = "Import an externally labeled CSV file or add captured Sessions to label ground truth and benchmark the on-device classifier.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -244,6 +262,20 @@ fun EvaluationDatasetsScreen(
         )
     }
 
+    val addSessions = uiState.addSessionsDialog
+    if (addSessions != null) {
+        AddSessionsDatasetDialog(
+            dialogState = addSessions,
+            sessions = uiState.availableSessions,
+            onToggleSession = onToggleSessionSelection,
+            onToggleSelectAll = onToggleSelectAllSessions,
+            onNameChanged = onUpdateAddSessionsName,
+            onCandidateLabelsChanged = onUpdateAddSessionsCandidateLabels,
+            onConfirm = onConfirmCreateSessionDataset,
+            onDismiss = onDismissAddSessionsDialog,
+        )
+    }
+
     val deleting = datasetToDelete
     if (deleting != null) {
         AlertDialog(
@@ -251,7 +283,11 @@ fun EvaluationDatasetsScreen(
             title = { Text("Delete Evaluation Dataset?") },
             text = {
                 Text(
-                    "Delete '${deleting.name}' along with its ${deleting.unitCount} unit(s) and stored classification scores?",
+                    if (deleting.isSessionBacked) {
+                        "Delete '${deleting.name}' and its dataset-scoped evaluation scores? Underlying Sessions and their shared ground-truth labels will be preserved."
+                    } else {
+                        "Delete '${deleting.name}' along with its ${deleting.unitCount} unit(s) and stored classification scores?"
+                    },
                 )
             },
             confirmButton = {
@@ -274,9 +310,11 @@ fun EvaluationDatasetsScreen(
 }
 
 @Composable
-private fun ImportEvaluationDatasetCard(
+private fun CreateEvaluationDatasetCard(
     isParsingFile: Boolean,
-    onImportClick: () -> Unit,
+    hasSessions: Boolean,
+    onImportCsvClick: () -> Unit,
+    onAddSessionsClick: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -284,32 +322,54 @@ private fun ImportEvaluationDatasetCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Import Evaluation Dataset CSV",
+                text = "Create Evaluation Dataset",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "UTF-8 CSV with 'text' and 'labels' columns. Supports binary labels (0/1, true/false, empty/political) and multi-label semicolon-separated names (e.g., political;economy).",
+                text = "Import an externally labeled UTF-8 CSV or assemble a dataset from captured Sessions to label ground truth and benchmark classifier performance.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(
-                onClick = onImportClick,
-                enabled = !isParsingFile,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (isParsingFile) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                Button(
+                    onClick = onImportCsvClick,
+                    enabled = !isParsingFile,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (isParsingFile) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Validating...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.FileUpload,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Import CSV")
+                    }
+                }
+                OutlinedButton(
+                    onClick = onAddSessionsClick,
+                    enabled = !isParsingFile && hasSessions,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Validating CSV...")
-                } else {
-                    Icon(imageVector = Icons.Default.FileUpload, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Select CSV File")
+                    Text("Add Sessions")
                 }
             }
         }
@@ -326,7 +386,7 @@ private fun EvaluationDatasetCard(
     onCancel: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val importedText = SessionFormatters.formatTimestamp(dataset.importedAtMillis)
+    val createdText = SessionFormatters.formatTimestamp(dataset.importedAtMillis)
     val unitLabel = "${dataset.unitCount} ${if (dataset.unitCount == 1) "unit" else "units"}"
 
     Card(
@@ -347,15 +407,16 @@ private fun EvaluationDatasetCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
                             text = dataset.name,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
+                        DatasetSourceBadge(dataset = dataset)
                         StatusBadge(status = dataset.classificationStatus)
                     }
 
@@ -368,7 +429,7 @@ private fun EvaluationDatasetCard(
                     }
 
                     Text(
-                        text = "$unitLabel · Imported $importedText",
+                        text = "$unitLabel · Labeled: ${dataset.labeledUnitCount}/${dataset.unitCount} · ${if (dataset.isSessionBacked) "Created" else "Imported"} $createdText",
                         style = MaterialTheme.typography.bodySmall,
                     )
 
@@ -479,7 +540,7 @@ private fun EvaluationDatasetCard(
                     if (isRerun) {
                         OutlinedButton(
                             onClick = onRun,
-                            enabled = isModelConfigured,
+                            enabled = isModelConfigured && dataset.unitCount > 0,
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
@@ -492,7 +553,7 @@ private fun EvaluationDatasetCard(
                     } else {
                         Button(
                             onClick = onRun,
-                            enabled = isModelConfigured,
+                            enabled = isModelConfigured && dataset.unitCount > 0,
                         ) {
                             Icon(
                                 imageVector = Icons.Default.PlayArrow,
@@ -506,6 +567,35 @@ private fun EvaluationDatasetCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun DatasetSourceBadge(dataset: EvaluationDataset) {
+    val label = if (dataset.isSessionBacked) {
+        if (dataset.sessionCount == 1) "1 Session" else "${dataset.sessionCount} Sessions"
+    } else {
+        "CSV"
+    }
+    Surface(
+        color = if (dataset.isSessionBacked) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        contentColor = if (dataset.isSessionBacked) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        shape = MaterialTheme.shapes.small,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
     }
 }
 
@@ -601,4 +691,187 @@ private fun ConfirmCsvImportDialog(
             }
         },
     )
+}
+
+@Composable
+private fun AddSessionsDatasetDialog(
+    dialogState: AddSessionsDialogState,
+    sessions: List<Session>,
+    onToggleSession: (Long) -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onNameChanged: (String) -> Unit,
+    onCandidateLabelsChanged: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val allSelected = sessions.isNotEmpty() && sessions.all { it.id in dialogState.selectedSessionIds }
+    val parsedLabels = remember(dialogState.candidateLabelsText) {
+        SessionClassificationDefaults.parseCandidateLabels(dialogState.candidateLabelsText)
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!dialogState.isSaving) onDismiss() },
+        title = { Text("Add Sessions to Evaluation Dataset") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = dialogState.datasetName,
+                    onValueChange = onNameChanged,
+                    label = { Text("Dataset name") },
+                    placeholder = { Text("e.g. Week 1 sessions") },
+                    singleLine = true,
+                    enabled = !dialogState.isSaving,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = dialogState.candidateLabelsText,
+                    onValueChange = onCandidateLabelsChanged,
+                    label = { Text("Candidate labels (comma-separated)") },
+                    singleLine = true,
+                    enabled = !dialogState.isSaving,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                CandidateLabelChips(
+                    labels = parsedLabels,
+                    onRemoveLabel = { label ->
+                        onCandidateLabelsChanged(
+                            SessionClassificationDefaults.removeCandidateLabel(
+                                dialogState.candidateLabelsText,
+                                label,
+                            ),
+                        )
+                    },
+                )
+
+                HorizontalDivider()
+
+                SessionMultiSelectList(
+                    sessions = sessions,
+                    selectedSessionIds = dialogState.selectedSessionIds,
+                    allSelected = allSelected,
+                    enabled = !dialogState.isSaving,
+                    onToggleSelectAll = onToggleSelectAll,
+                    onToggleSession = onToggleSession,
+                )
+
+                if (!dialogState.errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = dialogState.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                enabled = !dialogState.isSaving &&
+                    dialogState.selectedSessionIds.isNotEmpty() &&
+                    dialogState.datasetName.isNotBlank() &&
+                    parsedLabels.isNotEmpty(),
+            ) {
+                Text(if (dialogState.isSaving) "Creating..." else "Create")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !dialogState.isSaving,
+            ) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+internal fun SessionMultiSelectList(
+    sessions: List<Session>,
+    selectedSessionIds: Set<Long>,
+    allSelected: Boolean,
+    enabled: Boolean,
+    onToggleSelectAll: () -> Unit,
+    onToggleSession: (Long) -> Unit,
+) {
+    val nowMillis = System.currentTimeMillis()
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = enabled && sessions.isNotEmpty(), onClick = onToggleSelectAll)
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(
+                checked = allSelected,
+                onCheckedChange = { if (enabled) onToggleSelectAll() },
+                enabled = enabled && sessions.isNotEmpty(),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "Select All (${selectedSessionIds.size}/${sessions.size})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+
+        if (sessions.isEmpty()) {
+            Text(
+                text = "No captured Sessions available.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                sessions.forEach { session ->
+                    val checked = session.id in selectedSessionIds
+                    val startText = SessionFormatters.formatTimestamp(session.startedAtMillis)
+                    val durationText = SessionFormatters.formatDuration(session.durationMillis(nowMillis))
+                    val unitCountText = "${session.contentUnitCount} ${if (session.contentUnitCount == 1) "Content Unit" else "Content Units"}"
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = enabled) { onToggleSession(session.id) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { if (enabled) onToggleSession(session.id) },
+                            enabled = enabled,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Session #${session.id} · $unitCountText",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "$startText · $durationText",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

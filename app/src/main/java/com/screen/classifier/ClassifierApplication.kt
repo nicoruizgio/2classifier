@@ -85,7 +85,6 @@ class ClassifierApplication : Application() {
         sessionCsvExporter = SessionCsvExporter(
             contentUnitRepository = contentUnitRepository,
             classificationRepository = sessionClassificationRepository,
-            groundTruthRepository = groundTruthRepository,
         )
         evaluationDatasetRepository = EvaluationDatasetRepository(database.evaluationDatasetDao())
         evaluationCsvExporter = EvaluationCsvExporter(evaluationDatasetRepository)
