@@ -9,3 +9,11 @@ captures/
 .cxx/
 *.jks
 *.keystore
+.venv/
+__pycache__/
+*.pyc
+exported_model/
+models/
+*.onnx
+*.onnx.data
+spm.model
