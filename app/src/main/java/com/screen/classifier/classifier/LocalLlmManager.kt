@@ -1,5 +1,6 @@
 package com.screen.classifier.classifier
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +53,13 @@ class LocalLlmManager(
 
     private val _status = MutableStateFlow<LocalLlmStatus>(initialStatus(modelStore.snapshot.value))
     val status: StateFlow<LocalLlmStatus> = _status.asStateFlow()
+
+    val currentModelName: String?
+        get() = when (val currentStatus = status.value) {
+            is LocalLlmStatus.Loaded -> currentStatus.modelName
+            is LocalLlmStatus.ReadyToLoad -> currentStatus.modelName
+            else -> modelStore.snapshot.value.ggufModel?.name
+        }
 
     suspend fun refreshStorage() {
         mutex.withLock {
@@ -135,6 +143,8 @@ class LocalLlmManager(
                 gbnfGrammar = gbnfGrammar,
                 options = options,
             )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (t: Throwable) {
             LocalLlmGenerationResult.Failure(
                 errorMessage = t.message ?: t.javaClass.simpleName,
@@ -180,6 +190,10 @@ class LocalLlmManager(
                 contextSize = engine.contextSize,
             )
             Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            closeActiveUnlocked()
+            _status.value = initialStatus(modelStore.snapshot.value)
+            throw cancelled
         } catch (t: Throwable) {
             closeActiveUnlocked()
             val message = t.message ?: t.javaClass.simpleName

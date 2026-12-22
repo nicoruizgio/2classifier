@@ -378,9 +378,8 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
         }
 
         generated += token_to_piece(session->vocab, next_token);
-        llama_sampler_accept(sampler, next_token);
 
-        if (cur_pos >= session->n_ctx) {
+        if (step + 1 >= max_new_tokens || cur_pos >= session->n_ctx) {
             break;
         }
 

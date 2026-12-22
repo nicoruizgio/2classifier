@@ -11,7 +11,6 @@ import com.screen.classifier.classifier.ClassificationPromptRenderer
 import com.screen.classifier.classifier.GbnfGrammarBuilder
 import com.screen.classifier.classifier.LocalLlmGenerationResult
 import com.screen.classifier.classifier.LocalLlmManager
-import com.screen.classifier.classifier.LocalLlmPromptInput
 import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.LocalLlmStorageSnapshot
 import com.screen.classifier.data.ClassificationPromptRepository
@@ -452,10 +451,7 @@ class LocalLlmSetupViewModel(
             val rendered = ClassificationPromptRenderer.render(prompt = prompt, contentUnitText = text)
             val grammar = GbnfGrammarBuilder.build(prompt)
             val genResult = localLlmManager.generate(
-                input = LocalLlmPromptInput(
-                    promptPrefix = rendered.sharedPrefix,
-                    unitSuffix = rendered.unitSuffix,
-                ),
+                input = rendered.toPromptInput(),
                 gbnfGrammar = grammar,
             )
             val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)

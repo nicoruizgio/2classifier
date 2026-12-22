@@ -222,9 +222,7 @@ internal fun RunEvaluationClassifierDialog(
 ) {
     val canRun = when (selectedBackend) {
         ClassifierBackendType.ONNX -> isOnnxConfigured
-        ClassifierBackendType.LOCAL_LLM -> isLocalLlmConfigured &&
-            availablePrompts.isNotEmpty() &&
-            (selectedPromptId != null || availablePrompts.isNotEmpty())
+        ClassifierBackendType.LOCAL_LLM -> isLocalLlmConfigured && availablePrompts.isNotEmpty()
     }
 
     AlertDialog(

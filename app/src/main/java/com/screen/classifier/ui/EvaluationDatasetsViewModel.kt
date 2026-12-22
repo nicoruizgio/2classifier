@@ -9,7 +9,6 @@ import androidx.lifecycle.viewModelScope
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.ClassifierStatus
 import com.screen.classifier.classifier.LocalLlmManager
-import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.LocalLlmStorageSnapshot
 import com.screen.classifier.classifier.ZeroShotClassifier
 import com.screen.classifier.data.ClassificationPromptRepository
@@ -468,11 +467,7 @@ class EvaluationDatasetsViewModel(
             }
             return
         }
-        val modelName = when (val status = localLlmManager.status.value) {
-            is LocalLlmStatus.Loaded -> status.modelName
-            is LocalLlmStatus.ReadyToLoad -> status.modelName
-            else -> ggufModel.name
-        }
+        val modelName = localLlmManager.currentModelName ?: ggufModel.name
         viewModelScope.launch {
             interaction.update { it.copy(errorMessage = null, statusMessage = null) }
             runCatching {

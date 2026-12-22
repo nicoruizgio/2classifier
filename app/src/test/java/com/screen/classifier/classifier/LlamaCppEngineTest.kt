@@ -1,10 +1,18 @@
 package com.screen.classifier.classifier
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class LlamaCppEngineTest {
 
@@ -115,5 +123,102 @@ class LlamaCppEngineTest {
         val postClose = engine.generate(LocalLlmPromptInput("Hello"))
         assertTrue(postClose is LocalLlmGenerationResult.Failure)
         assertTrue((postClose as LocalLlmGenerationResult.Failure).errorMessage.contains("closed", ignoreCase = true))
+    }
+
+    @Test
+    fun `close during in-flight generate defers freeModel until generate returns`() = runTest {
+        val enteredGenerate = CountDownLatch(1)
+        val allowGenerateFinish = CountDownLatch(1)
+        val freedWhileInGenerate = AtomicBoolean(false)
+        val freeCount = AtomicInteger(0)
+
+        val fakeBridge = object : LlamaCppNativeBridge {
+            override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 99L
+            override fun freeModel(handle: Long) {
+                freeCount.incrementAndGet()
+            }
+
+            override fun countTokens(handle: Long, text: String, addSpecial: Boolean): Int = text.length
+            override fun generate(
+                handle: Long,
+                promptPrefix: String,
+                unitSuffix: String,
+                gbnfGrammar: String?,
+                maxTokens: Int,
+                temperature: Float,
+            ): String {
+                enteredGenerate.countDown()
+                assertTrue(allowGenerateFinish.await(5, TimeUnit.SECONDS))
+                if (freeCount.get() > 0) {
+                    freedWhileInGenerate.set(true)
+                }
+                return "1"
+            }
+
+            override fun getLastError(handle: Long): String? = null
+            override fun getLastReusedPrefixTokens(handle: Long): Int = 0
+        }
+
+        val engine = LlamaCppEngine.createForTesting(
+            handle = 99L,
+            modelName = "Qwen3-1.7B-Q4_K_M.gguf",
+            contextSize = 512,
+            bridge = fakeBridge,
+            inferenceDispatcher = Dispatchers.IO,
+        )
+
+        val deferred = async(Dispatchers.Default) {
+            engine.generate(LocalLlmPromptInput("Classify this"))
+        }
+
+        assertTrue(enteredGenerate.await(5, TimeUnit.SECONDS))
+        engine.close()
+        assertEquals(0, freeCount.get())
+
+        allowGenerateFinish.countDown()
+        val result = deferred.await()
+        assertTrue(result is LocalLlmGenerationResult.Success)
+        assertFalse(freedWhileInGenerate.get())
+        assertEquals(1, freeCount.get())
+
+        // Subsequent close is idempotent and subsequent generate fails cleanly.
+        engine.close()
+        assertEquals(1, freeCount.get())
+        assertTrue(engine.generate(LocalLlmPromptInput("After close")) is LocalLlmGenerationResult.Failure)
+    }
+
+    @Test
+    fun `generate rethrows CancellationException instead of returning Failure`() = runTest {
+        val fakeBridge = object : LlamaCppNativeBridge {
+            override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 55L
+            override fun freeModel(handle: Long) = Unit
+            override fun countTokens(handle: Long, text: String, addSpecial: Boolean): Int = text.length
+            override fun generate(
+                handle: Long,
+                promptPrefix: String,
+                unitSuffix: String,
+                gbnfGrammar: String?,
+                maxTokens: Int,
+                temperature: Float,
+            ): String = throw CancellationException("Batch cancelled")
+
+            override fun getLastError(handle: Long): String? = null
+            override fun getLastReusedPrefixTokens(handle: Long): Int = 0
+        }
+
+        val engine = LlamaCppEngine.createForTesting(
+            handle = 55L,
+            modelName = "Qwen3-1.7B-Q4_K_M.gguf",
+            contextSize = 512,
+            bridge = fakeBridge,
+            inferenceDispatcher = Dispatchers.Unconfined,
+        )
+
+        try {
+            engine.generate(LocalLlmPromptInput("Hello"))
+            fail("Expected CancellationException to propagate")
+        } catch (expected: CancellationException) {
+            assertEquals("Batch cancelled", expected.message)
+        }
     }
 }

@@ -7,7 +7,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.LocalLlmManager
-import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.LocalLlmStorageSnapshot
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
@@ -875,7 +874,7 @@ class EvaluationDatasetDetailViewModel(
             return
         }
         viewModelScope.launch {
-            controls.update { it.copy(actionError = null) }
+            controls.update { it.copy(selectedRunId = null, actionError = null) }
             runCatching {
                 workScheduler.enqueueClassification(datasetId)
             }.onFailure { err ->
@@ -907,13 +906,9 @@ class EvaluationDatasetDetailViewModel(
             }
             return
         }
-        val modelName = when (val llmStatus = localLlmManager.status.value) {
-            is LocalLlmStatus.Loaded -> llmStatus.modelName
-            is LocalLlmStatus.ReadyToLoad -> llmStatus.modelName
-            else -> ggufModel.name
-        }
+        val modelName = localLlmManager.currentModelName ?: ggufModel.name
         viewModelScope.launch {
-            controls.update { it.copy(actionError = null) }
+            controls.update { it.copy(selectedRunId = null, actionError = null) }
             runCatching {
                 workScheduler.enqueueLlmClassification(
                     datasetId = datasetId,

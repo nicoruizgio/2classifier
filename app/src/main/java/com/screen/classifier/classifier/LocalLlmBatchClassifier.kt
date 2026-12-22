@@ -31,10 +31,6 @@ data class LocalLlmUnitClassification(
  */
 object LocalLlmBatchClassifier {
 
-    private const val ASSISTANT_NO_THINK_CUE =
-        "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
-    private const val STANDARD_CLOSING_CUE = "\n>>>$ASSISTANT_NO_THINK_CUE"
-
     fun buildPromptInput(
         instructions: String,
         classes: List<ClassificationPromptClass>,
@@ -46,18 +42,12 @@ object LocalLlmBatchClassifier {
             classes = classes,
             contentUnitText = contentUnitText,
         )
-        val (unitBody, trailingCue) = splitTrailingCue(rendered.unitSuffix)
-        val rawInput = LocalLlmPromptInput(
-            promptPrefix = rendered.sharedPrefix,
-            unitSuffix = unitBody,
-            trailingCue = trailingCue,
-        )
         val budget = LocalLlmContextTruncator.computePromptTokenBudget(
             contextSize = options.contextSize,
             maxOutputTokens = options.maxTokens,
         )
         return LocalLlmContextTruncator.truncate(
-            input = rawInput,
+            input = rendered.toPromptInput(),
             maxPromptTokens = budget,
         )
     }
@@ -128,15 +118,5 @@ object LocalLlmBatchClassifier {
                 }
             }
         }
-    }
-
-    private fun splitTrailingCue(unitSuffix: String): Pair<String, String> = when {
-        unitSuffix.endsWith(STANDARD_CLOSING_CUE) -> {
-            unitSuffix.removeSuffix(STANDARD_CLOSING_CUE) to STANDARD_CLOSING_CUE
-        }
-        unitSuffix.endsWith(ASSISTANT_NO_THINK_CUE) -> {
-            unitSuffix.removeSuffix(ASSISTANT_NO_THINK_CUE) to ASSISTANT_NO_THINK_CUE
-        }
-        else -> unitSuffix to ""
     }
 }

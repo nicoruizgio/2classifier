@@ -8,7 +8,6 @@ import androidx.lifecycle.viewModelScope
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.ClassifierStatus
 import com.screen.classifier.classifier.LocalLlmManager
-import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.LocalLlmStorageSnapshot
 import com.screen.classifier.classifier.ModelConfig
 import com.screen.classifier.data.ClassificationPromptRepository
@@ -397,11 +396,7 @@ class SessionDetailViewModel(
             return
         }
 
-        val modelName = when (val llmStatus = localLlmManager.status.value) {
-            is LocalLlmStatus.Loaded -> llmStatus.modelName
-            is LocalLlmStatus.ReadyToLoad -> llmStatus.modelName
-            else -> ggufModel.name
-        }
+        val modelName = localLlmManager.currentModelName ?: ggufModel.name
 
         viewModelScope.launch {
             controls.update { it.copy(classificationError = null) }

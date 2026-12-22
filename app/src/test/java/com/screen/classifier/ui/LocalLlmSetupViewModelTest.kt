@@ -300,11 +300,13 @@ class LocalLlmSetupViewModelTest {
             assertEquals(" 1\n", parsed.rawOutput)
             assertFalse(parsed.truncated)
 
-            // Verify engine seam received rendered prompt + GBNF grammar
+            // Verify engine seam received rendered prompt + trailingCue + GBNF grammar
             assertEquals(1, fakeEngine.calls.size)
             val (input, grammar, _) = fakeEngine.calls.single()
             assertTrue(input.promptPrefix.contains("Decide if this Instagram post is political."))
-            assertTrue(input.unitSuffix.contains("The parliament voted on a new budget bill today."))
+            assertEquals("The parliament voted on a new budget bill today.", input.unitSuffix)
+            assertTrue(input.trailingCue.startsWith("\n>>>"))
+            assertTrue(input.trailingCue.contains("<|im_start|>assistant\n<think>\n\n</think>\n\n"))
             assertEquals("root ::= \"1\" | \"2\"", grammar)
         }
     }

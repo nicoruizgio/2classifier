@@ -741,6 +741,88 @@ class EvaluationDatasetDetailViewModelTest {
         }
     }
 
+    @Test
+    fun launchingNewEvaluationRunClearsPinnedSelectedRunIdForBothBackends() = runBlocking {
+        withTimeout(10_000L) {
+            val datasetId = evaluationDatasetRepository.importDataset(
+                name = "Run Pin Reset Benchmark",
+                sourceFileName = "pin_reset.csv",
+                parsed = ParsedEvaluationDataset(
+                    units = listOf(
+                        ParsedEvaluationUnit(0, "Parliament votes on budget", listOf("politics")),
+                    ),
+                    candidateLabels = listOf("politics"),
+                ),
+            )
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Politics Binary",
+                    instructions = "Classify political content.",
+                    classes = listOf(
+                        ClassificationPromptClass("politics", "1"),
+                        ClassificationPromptClass("non-political", "2"),
+                    ),
+                    negativeClassLabel = "non-political",
+                ),
+            )
+
+            File(modelDir, "model.onnx").writeBytes(byteArrayOf(1, 2, 3))
+            File(modelDir, "spm.model").writeBytes(byteArrayOf(4, 5, 6))
+            classifierManager.refreshStorage()
+            File(llmModelDir, "qwen3-1.7b-q4.gguf").writeBytes(byteArrayOf(7, 8, 9))
+            localLlmManager.refreshStorage()
+
+            val olderRunId = evaluationDatasetRepository.createOnnxRun(
+                datasetId = datasetId,
+                modelName = "mdeberta-v3",
+                candidateLabels = listOf("politics"),
+                hypothesisTemplate = "This text is about {}.",
+                totalUnits = 1,
+                status = EvaluationClassificationStatus.COMPLETED,
+                createdAtMillis = 1_700_000_010_000L,
+            )
+            val newerRunId = evaluationDatasetRepository.createLlmRun(
+                datasetId = datasetId,
+                modelName = "qwen3-1.7b-q4.gguf",
+                prompt = prompt,
+                totalUnits = 1,
+                status = EvaluationClassificationStatus.COMPLETED,
+                createdAtMillis = 1_700_000_020_000L,
+            )
+
+            val vm = createDetailViewModel(datasetId)
+            vm.uiState.first {
+                it.runs.size == 2 &&
+                    it.selectedRun?.id == newerRunId &&
+                    it.isModelConfigured &&
+                    it.isLocalLlmConfigured &&
+                    it.availablePrompts.size == 1
+            }
+
+            // Pin older run, then launch ONNX run -> selectedRunId resets to null so latest run is active
+            vm.selectRun(olderRunId)
+            assertEquals(olderRunId, vm.uiState.first { it.selectedRun?.id == olderRunId }.selectedRun?.id)
+
+            vm.selectBackend(ClassifierBackendType.ONNX)
+            vm.runClassification()
+            fakeScheduler.enqueuedIdsFlow.first { it.size == 1 }
+            val afterOnnxLaunch = vm.uiState.first { it.selectedRun?.id == newerRunId }
+            assertEquals(newerRunId, afterOnnxLaunch.selectedRun?.id)
+
+            // Pin older run again, then launch Local LLM run -> selectedRunId resets to null again
+            vm.selectRun(olderRunId)
+            assertEquals(olderRunId, vm.uiState.first { it.selectedRun?.id == olderRunId }.selectedRun?.id)
+
+            vm.selectBackend(ClassifierBackendType.LOCAL_LLM)
+            vm.selectPrompt(prompt.id)
+            vm.uiState.first { it.selectedBackend == ClassifierBackendType.LOCAL_LLM }
+            vm.runClassification()
+            fakeScheduler.enqueuedLlmCallsFlow.first { it.size == 1 }
+            val afterLlmLaunch = vm.uiState.first { it.selectedRun?.id == newerRunId }
+            assertEquals(newerRunId, afterLlmLaunch.selectedRun?.id)
+        }
+    }
+
     private fun createDetailViewModel(datasetId: Long): EvaluationDatasetDetailViewModel =
         EvaluationDatasetDetailViewModel(
             datasetId = datasetId,

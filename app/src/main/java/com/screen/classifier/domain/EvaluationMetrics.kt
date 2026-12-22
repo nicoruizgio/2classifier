@@ -196,64 +196,12 @@ object EvaluationMetricsCalculator {
             )
         }
 
-        val perLabel = canonicalLabels.map { label ->
-            var tp = 0
-            var fp = 0
-            var tn = 0
-            var fn = 0
-            for (unit in unitOutcomes) {
-                when (unit.outcomesByLabel[label]) {
-                    ConfusionOutcome.TRUE_POSITIVE -> tp++
-                    ConfusionOutcome.FALSE_POSITIVE -> fp++
-                    ConfusionOutcome.TRUE_NEGATIVE -> tn++
-                    ConfusionOutcome.FALSE_NEGATIVE -> fn++
-                    null -> Unit
-                }
-            }
-            val precision = safeRatio(tp, tp + fp)
-            val recall = safeRatio(tp, tp + fn)
-            val f1 = safeF1(precision, recall)
-            LabelEvaluationMetrics(
-                label = label,
-                tp = tp,
-                fp = fp,
-                tn = tn,
-                fn = fn,
-                precision = precision,
-                recall = recall,
-                f1 = f1,
-            )
-        }
-
-        val microTp = perLabel.sumOf { it.tp }
-        val microFp = perLabel.sumOf { it.fp }
-        val microTn = perLabel.sumOf { it.tn }
-        val microFn = perLabel.sumOf { it.fn }
-        val microPrecision = safeRatio(microTp, microTp + microFp)
-        val microRecall = safeRatio(microTp, microTp + microFn)
-        val microF1 = safeF1(microPrecision, microRecall)
-
-        val macroPrecision = if (perLabel.isEmpty()) 0.0 else perLabel.map { it.precision }.average()
-        val macroRecall = if (perLabel.isEmpty()) 0.0 else perLabel.map { it.recall }.average()
-        val macroF1 = if (perLabel.isEmpty()) 0.0 else perLabel.map { it.f1 }.average()
-
-        val evaluatedUnitCount = unitOutcomes.count { it.isScored }
-
         return EvaluationComputationResult(
-            summary = EvaluationSummaryMetrics(
+            summary = aggregateMetrics(
+                canonicalLabels = canonicalLabels,
+                unitOutcomes = unitOutcomes,
                 threshold = clampedThreshold,
-                evaluatedUnitCount = evaluatedUnitCount,
-                perLabel = perLabel,
-                macroPrecision = macroPrecision,
-                macroRecall = macroRecall,
-                macroF1 = macroF1,
-                microTp = microTp,
-                microFp = microFp,
-                microTn = microTn,
-                microFn = microFn,
-                microPrecision = microPrecision,
-                microRecall = microRecall,
-                microF1 = microF1,
+                evaluatedUnitCount = unitOutcomes.count { it.isScored },
             ),
             unitOutcomes = unitOutcomes,
         )
@@ -380,6 +328,29 @@ object EvaluationMetricsCalculator {
             }
         }
 
+        return EvaluationComputationResult(
+            summary = aggregateMetrics(
+                canonicalLabels = canonicalLabels,
+                unitOutcomes = unitOutcomes,
+                threshold = 0f,
+                evaluatedUnitCount = unitOutcomes.count { it.parseStatus == LlmParseStatus.VALID },
+                invalidOutputCount = invalidOutputCount,
+                inferenceErrorCount = inferenceErrorCount,
+                isDiscrete = true,
+            ),
+            unitOutcomes = unitOutcomes,
+        )
+    }
+
+    private fun aggregateMetrics(
+        canonicalLabels: List<String>,
+        unitOutcomes: List<EvaluationUnitOutcome>,
+        threshold: Float,
+        evaluatedUnitCount: Int,
+        invalidOutputCount: Int = 0,
+        inferenceErrorCount: Int = 0,
+        isDiscrete: Boolean = false,
+    ): EvaluationSummaryMetrics {
         val perLabel = canonicalLabels.map { label ->
             var tp = 0
             var fp = 0
@@ -421,28 +392,23 @@ object EvaluationMetricsCalculator {
         val macroRecall = if (perLabel.isEmpty()) 0.0 else perLabel.map { it.recall }.average()
         val macroF1 = if (perLabel.isEmpty()) 0.0 else perLabel.map { it.f1 }.average()
 
-        val evaluatedUnitCount = unitOutcomes.count { it.parseStatus == LlmParseStatus.VALID }
-
-        return EvaluationComputationResult(
-            summary = EvaluationSummaryMetrics(
-                threshold = 0f,
-                evaluatedUnitCount = evaluatedUnitCount,
-                perLabel = perLabel,
-                macroPrecision = macroPrecision,
-                macroRecall = macroRecall,
-                macroF1 = macroF1,
-                microTp = microTp,
-                microFp = microFp,
-                microTn = microTn,
-                microFn = microFn,
-                microPrecision = microPrecision,
-                microRecall = microRecall,
-                microF1 = microF1,
-                invalidOutputCount = invalidOutputCount,
-                inferenceErrorCount = inferenceErrorCount,
-                isDiscrete = true,
-            ),
-            unitOutcomes = unitOutcomes,
+        return EvaluationSummaryMetrics(
+            threshold = threshold,
+            evaluatedUnitCount = evaluatedUnitCount,
+            perLabel = perLabel,
+            macroPrecision = macroPrecision,
+            macroRecall = macroRecall,
+            macroF1 = macroF1,
+            microTp = microTp,
+            microFp = microFp,
+            microTn = microTn,
+            microFn = microFn,
+            microPrecision = microPrecision,
+            microRecall = microRecall,
+            microF1 = microF1,
+            invalidOutputCount = invalidOutputCount,
+            inferenceErrorCount = inferenceErrorCount,
+            isDiscrete = isDiscrete,
         )
     }
 

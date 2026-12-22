@@ -18,13 +18,12 @@ data class LocalLlmPromptInput(
 
 /**
  * Deterministic decoding options for local LLM classification.
- * Defaults enforce greedy decoding ([temperature] = 0.0f) and Qwen3 no-think mode.
+ * Defaults enforce greedy decoding ([temperature] = 0.0f).
  */
 data class LocalLlmGenerationOptions(
     val maxTokens: Int = DEFAULT_MAX_TOKENS,
     val temperature: Float = 0.0f,
     val contextSize: Int = DEFAULT_CONTEXT_SIZE,
-    val disableThinking: Boolean = true,
 ) {
     init {
         require(maxTokens > 0) { "maxTokens must be positive." }

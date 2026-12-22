@@ -1,11 +1,13 @@
 package com.screen.classifier.classifier
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -161,5 +163,51 @@ class LocalLlmModelStoreAndManagerTest {
         manager.refreshStorage()
         assertEquals(1, closedCount)
         assertEquals(LocalLlmStatus.NotConfigured, manager.status.value)
+    }
+
+    @Test
+    fun `LocalLlmManager rethrows CancellationException during loadModel and generate`() = runTest {
+        val store = LocalLlmModelStore(tempFolder.newFolder("llm_mgr_cancel"))
+        store.importStream(ByteArrayInputStream(byteArrayOf(1, 2, 3)), "qwen3.gguf")
+
+        var cancelLoader = true
+        val manager = LocalLlmManager(
+            modelStore = store,
+            ioDispatcher = Dispatchers.Unconfined,
+            loader = { file, ctxSize ->
+                if (cancelLoader) {
+                    throw CancellationException("Load cancelled")
+                }
+                object : LocalLlmEngine {
+                    override val modelName: String = file.name
+                    override val contextSize: Int = ctxSize
+                    override suspend fun generate(
+                        input: LocalLlmPromptInput,
+                        gbnfGrammar: String?,
+                        options: LocalLlmGenerationOptions,
+                    ): LocalLlmGenerationResult = throw CancellationException("Generate cancelled")
+
+                    override fun close() = Unit
+                }
+            },
+        )
+
+        try {
+            manager.loadModel()
+            fail("Expected CancellationException from loadModel()")
+        } catch (expected: CancellationException) {
+            assertEquals("Load cancelled", expected.message)
+        }
+        assertTrue(manager.status.value is LocalLlmStatus.ReadyToLoad)
+
+        cancelLoader = false
+        assertTrue(manager.loadModel().isSuccess)
+
+        try {
+            manager.generate(LocalLlmPromptInput("Classify this"))
+            fail("Expected CancellationException from generate()")
+        } catch (expected: CancellationException) {
+            assertEquals("Generate cancelled", expected.message)
+        }
     }
 }

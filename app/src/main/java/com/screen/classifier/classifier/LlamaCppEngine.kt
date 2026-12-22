@@ -1,12 +1,12 @@
 package com.screen.classifier.classifier
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal interface LlamaCppNativeBridge {
     fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long
@@ -116,20 +116,32 @@ class LlamaCppEngine private constructor(
 ) : LocalLlmEngine {
 
     private val inferenceMutex = Mutex()
-    private val closed = AtomicBoolean(false)
+    private val handleLock = Any()
+    @Volatile
+    private var isClosed = false
+    private var activeNativeCalls = 0
+    private var nativeFreed = false
 
     override suspend fun generate(
         input: LocalLlmPromptInput,
         gbnfGrammar: String?,
         options: LocalLlmGenerationOptions,
     ): LocalLlmGenerationResult {
-        if (closed.get()) {
+        if (isClosed) {
             return LocalLlmGenerationResult.Failure("Local LLM engine is closed.")
         }
 
         return withContext(inferenceDispatcher) {
             inferenceMutex.withLock {
-                if (closed.get()) {
+                val acquired = synchronized(handleLock) {
+                    if (isClosed) {
+                        false
+                    } else {
+                        activeNativeCalls += 1
+                        true
+                    }
+                }
+                if (!acquired) {
                     return@withLock LocalLlmGenerationResult.Failure("Local LLM engine is closed.")
                 }
 
@@ -170,18 +182,46 @@ class LlamaCppEngine private constructor(
                             reusedPrefixTokens = reusedTokens,
                         )
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (t: Throwable) {
                     LocalLlmGenerationResult.Failure(
                         errorMessage = t.message ?: t.javaClass.simpleName,
                         cause = t,
                     )
+                } finally {
+                    val shouldFree = synchronized(handleLock) {
+                        activeNativeCalls -= 1
+                        if (isClosed && activeNativeCalls == 0 && !nativeFreed) {
+                            nativeFreed = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (shouldFree) {
+                        bridge.freeModel(handle)
+                    }
                 }
             }
         }
     }
 
     override fun close() {
-        if (closed.compareAndSet(false, true)) {
+        val shouldFree = synchronized(handleLock) {
+            if (isClosed) {
+                false
+            } else {
+                isClosed = true
+                if (activeNativeCalls == 0 && !nativeFreed) {
+                    nativeFreed = true
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        if (shouldFree) {
             bridge.freeModel(handle)
         }
     }

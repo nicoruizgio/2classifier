@@ -6,10 +6,20 @@ import com.screen.classifier.domain.ClassificationPromptDraft
 
 data class RenderedClassificationPrompt(
     val sharedPrefix: String,
-    val unitSuffix: String,
+    val unitBody: String,
+    val trailingCue: String,
 ) {
+    val unitSuffix: String
+        get() = unitBody + trailingCue
+
     val fullPrompt: String
-        get() = sharedPrefix + unitSuffix
+        get() = sharedPrefix + unitBody + trailingCue
+
+    fun toPromptInput(): LocalLlmPromptInput = LocalLlmPromptInput(
+        promptPrefix = sharedPrefix,
+        unitSuffix = unitBody,
+        trailingCue = trailingCue,
+    )
 }
 
 object ClassificationPromptRenderer {
@@ -60,13 +70,10 @@ object ClassificationPromptRenderer {
                 append(IM_END_TO_USER)
                 append(beforeFirstPlaceholder)
             }
-            val unitSuffix = buildString {
-                append(substitutedRemainder)
-                append(IM_END_TO_ASSISTANT_NO_THINK)
-            }
             RenderedClassificationPrompt(
                 sharedPrefix = sharedPrefix,
-                unitSuffix = unitSuffix,
+                unitBody = substitutedRemainder,
+                trailingCue = IM_END_TO_ASSISTANT_NO_THINK,
             )
         } else {
             val sharedPrefix = buildString {
@@ -79,14 +86,10 @@ object ClassificationPromptRenderer {
                 append(IM_END_TO_USER)
                 append("Text to classify:\n<<<\n")
             }
-            val unitSuffix = buildString {
-                append(contentUnitText)
-                append("\n>>>")
-                append(IM_END_TO_ASSISTANT_NO_THINK)
-            }
             RenderedClassificationPrompt(
                 sharedPrefix = sharedPrefix,
-                unitSuffix = unitSuffix,
+                unitBody = contentUnitText,
+                trailingCue = "\n>>>$IM_END_TO_ASSISTANT_NO_THINK",
             )
         }
     }
