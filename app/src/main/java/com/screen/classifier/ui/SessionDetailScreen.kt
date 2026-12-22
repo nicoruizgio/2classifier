@@ -74,7 +74,6 @@ fun SessionDetailScreen(
     onSelectType: (ContentType?) -> Unit,
     onSearchQueryChanged: (String) -> Unit,
     onCandidateLabelsChanged: (String) -> Unit,
-    onHypothesisTemplateChanged: (String) -> Unit,
     onRunClassification: () -> Unit,
     onCancelClassification: () -> Unit,
     onThresholdChanged: (Float) -> Unit,
@@ -229,10 +228,8 @@ fun SessionDetailScreen(
                 isModelConfigured = uiState.isModelConfigured,
                 hasUnits = uiState.allUnits.isNotEmpty(),
                 candidateLabelsText = uiState.candidateLabelsText,
-                hypothesisTemplate = uiState.hypothesisTemplate,
                 classificationError = uiState.classificationError,
                 onCandidateLabelsChanged = onCandidateLabelsChanged,
-                onHypothesisTemplateChanged = onHypothesisTemplateChanged,
                 onRunClassification = onRunClassification,
                 onCancelClassification = onCancelClassification,
             )
@@ -511,10 +508,8 @@ private fun SessionClassificationCard(
     isModelConfigured: Boolean,
     hasUnits: Boolean,
     candidateLabelsText: String,
-    hypothesisTemplate: String,
     classificationError: String?,
     onCandidateLabelsChanged: (String) -> Unit,
-    onHypothesisTemplateChanged: (String) -> Unit,
     onRunClassification: () -> Unit,
     onCancelClassification: () -> Unit,
 ) {
@@ -585,13 +580,16 @@ private fun SessionClassificationCard(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
-                    value = hypothesisTemplate,
-                    onValueChange = onHypothesisTemplateChanged,
-                    label = { Text("NLI hypothesis template") },
-                    supportingText = { Text("Use {} where each candidate label is inserted.") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                val parsedLabels = remember(candidateLabelsText) {
+                    SessionClassificationDefaults.parseCandidateLabels(candidateLabelsText)
+                }
+                CandidateLabelChips(
+                    labels = parsedLabels,
+                    onRemoveLabel = { label ->
+                        onCandidateLabelsChanged(
+                            SessionClassificationDefaults.removeCandidateLabel(candidateLabelsText, label),
+                        )
+                    },
                 )
 
                 val errorToDisplay = classificationError ?: latestRun?.lastError

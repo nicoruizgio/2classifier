@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.screen.classifier.classifier.ClassifierStatus
 import com.screen.classifier.classifier.StoredModelFile
+import com.screen.classifier.domain.SessionClassificationDefaults
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -67,7 +68,6 @@ fun ModelSetupScreen(
     onClearFiles: () -> Unit,
     onTestTextChanged: (String) -> Unit,
     onCandidateLabelsChanged: (String) -> Unit,
-    onHypothesisTemplateChanged: (String) -> Unit,
     onRunTest: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -211,13 +211,16 @@ fun ModelSetupScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
-                    OutlinedTextField(
-                        value = uiState.hypothesisTemplate,
-                        onValueChange = onHypothesisTemplateChanged,
-                        label = { Text("NLI hypothesis template") },
-                        supportingText = { Text("Use {} where each candidate label is inserted.") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                    val parsedLabels = remember(uiState.candidateLabelsText) {
+                        SessionClassificationDefaults.parseCandidateLabels(uiState.candidateLabelsText)
+                    }
+                    CandidateLabelChips(
+                        labels = parsedLabels,
+                        onRemoveLabel = { label ->
+                            onCandidateLabelsChanged(
+                                SessionClassificationDefaults.removeCandidateLabel(uiState.candidateLabelsText, label),
+                            )
+                        },
                     )
 
                     Button(

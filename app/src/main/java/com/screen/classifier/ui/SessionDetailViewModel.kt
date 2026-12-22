@@ -71,7 +71,6 @@ data class SessionDetailUiState(
     val isModelConfigured: Boolean = false,
     val latestRun: SessionClassificationRun? = null,
     val candidateLabelsText: String = SessionClassificationDefaults.DEFAULT_CANDIDATE_LABELS_TEXT,
-    val hypothesisTemplate: String = SessionClassificationDefaults.DEFAULT_HYPOTHESIS_TEMPLATE,
     val confidenceThreshold: Float = SessionClassificationDefaults.DEFAULT_THRESHOLD,
     val resultFilter: ClassificationResultFilter = ClassificationResultFilter.All,
     val scoredUnitCount: Int = 0,
@@ -96,7 +95,6 @@ private data class SessionDetailControlsState(
     val selectedType: ContentType? = null,
     val searchQuery: String = "",
     val candidateLabelsText: String = SessionClassificationDefaults.DEFAULT_CANDIDATE_LABELS_TEXT,
-    val hypothesisTemplate: String = SessionClassificationDefaults.DEFAULT_HYPOTHESIS_TEMPLATE,
     val confidenceThreshold: Float = SessionClassificationDefaults.DEFAULT_THRESHOLD,
     val resultFilter: ClassificationResultFilter = ClassificationResultFilter.All,
     val drillDown: ErrorDrillDownState? = null,
@@ -266,7 +264,6 @@ class SessionDetailViewModel(
             isModelConfigured = storage.isComplete,
             latestRun = latestRun,
             candidateLabelsText = ui.candidateLabelsText,
-            hypothesisTemplate = ui.hypothesisTemplate,
             confidenceThreshold = threshold,
             resultFilter = effectiveResultFilter,
             scoredUnitCount = scoredUnits.size,
@@ -304,10 +301,6 @@ class SessionDetailViewModel(
 
     fun updateCandidateLabelsText(text: String) {
         controls.update { it.copy(candidateLabelsText = text, classificationError = null) }
-    }
-
-    fun updateHypothesisTemplate(template: String) {
-        controls.update { it.copy(hypothesisTemplate = template, classificationError = null) }
     }
 
     fun updateConfidenceThreshold(threshold: Float) {
@@ -455,8 +448,6 @@ class SessionDetailViewModel(
     fun runClassification() {
         val current = controls.value
         val labels = SessionClassificationDefaults.parseCandidateLabels(current.candidateLabelsText)
-        val template = current.hypothesisTemplate.trim()
-            .ifEmpty { SessionClassificationDefaults.DEFAULT_HYPOTHESIS_TEMPLATE }
 
         if (!classifierManager.modelStore.snapshot.value.isComplete) {
             controls.update {
@@ -487,7 +478,7 @@ class SessionDetailViewModel(
                     sessionId = sessionId,
                     modelName = modelName,
                     candidateLabels = labels,
-                    hypothesisTemplate = template,
+                    hypothesisTemplate = SessionClassificationDefaults.DEFAULT_HYPOTHESIS_TEMPLATE,
                 )
             }.onFailure { err ->
                 controls.update {

@@ -46,8 +46,8 @@ data class ContentUnitScore(
 )
 
 object SessionClassificationDefaults {
-    const val DEFAULT_CANDIDATE_LABELS_TEXT = "political"
-    val DEFAULT_CANDIDATE_LABELS: List<String> = listOf("political")
+    const val DEFAULT_CANDIDATE_LABELS_TEXT = "politics"
+    val DEFAULT_CANDIDATE_LABELS: List<String> = listOf("politics")
     const val DEFAULT_HYPOTHESIS_TEMPLATE = "This text is about {}."
     const val DEFAULT_THRESHOLD = 0.5f
 
@@ -56,6 +56,11 @@ object SessionClassificationDefaults {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
+
+    fun removeCandidateLabel(raw: String, labelToRemove: String): String =
+        parseCandidateLabels(raw)
+            .filterNot { it == labelToRemove }
+            .joinToString(", ")
 }
 
 /**

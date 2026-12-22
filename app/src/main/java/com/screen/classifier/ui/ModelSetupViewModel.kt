@@ -10,6 +10,7 @@ import com.screen.classifier.classifier.ClassifierStatus
 import com.screen.classifier.classifier.ModelStorageSnapshot
 import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.classifier.ZeroShotClassifier
+import com.screen.classifier.domain.SessionClassificationDefaults
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,7 +28,6 @@ data class ModelSetupUiState(
     val importMessage: String? = null,
     val testText: String = "",
     val candidateLabelsText: String = DEFAULT_CANDIDATE_LABELS,
-    val hypothesisTemplate: String = ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE,
     val isRunningTest: Boolean = false,
     val lastResult: ZeroShotClassificationResult? = null,
     val lastInferenceDurationMs: Long? = null,
@@ -43,7 +43,6 @@ private data class TestInteractionState(
     val importMessage: String? = null,
     val testText: String = "",
     val candidateLabelsText: String = ModelSetupUiState.DEFAULT_CANDIDATE_LABELS,
-    val hypothesisTemplate: String = ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE,
     val isRunningTest: Boolean = false,
     val lastResult: ZeroShotClassificationResult? = null,
     val lastInferenceDurationMs: Long? = null,
@@ -68,7 +67,6 @@ class ModelSetupViewModel(
             importMessage = ui.importMessage,
             testText = ui.testText,
             candidateLabelsText = ui.candidateLabelsText,
-            hypothesisTemplate = ui.hypothesisTemplate,
             isRunningTest = ui.isRunningTest,
             lastResult = ui.lastResult,
             lastInferenceDurationMs = ui.lastInferenceDurationMs,
@@ -182,16 +180,10 @@ class ModelSetupViewModel(
         interaction.update { it.copy(candidateLabelsText = labelsText, errorMessage = null) }
     }
 
-    fun updateHypothesisTemplate(template: String) {
-        interaction.update { it.copy(hypothesisTemplate = template, errorMessage = null) }
-    }
-
     fun runTestClassification() {
         val current = interaction.value
         val text = current.testText.trim()
         val labels = parseCandidateLabels(current.candidateLabelsText)
-        val template = current.hypothesisTemplate.trim()
-            .ifEmpty { ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE }
 
         if (text.isEmpty()) {
             interaction.update { it.copy(errorMessage = "Enter text to classify.") }
@@ -213,7 +205,7 @@ class ModelSetupViewModel(
             val result = classifierManager.classify(
                 text = text,
                 candidateLabels = labels,
-                hypothesisTemplate = template,
+                hypothesisTemplate = ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE,
             )
             val elapsedMs = System.currentTimeMillis() - startMs
 
@@ -252,9 +244,6 @@ class ModelSetupViewModel(
 
     companion object {
         internal fun parseCandidateLabels(raw: String): List<String> =
-            raw.split(',', '\n')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
+            SessionClassificationDefaults.parseCandidateLabels(raw)
     }
 }

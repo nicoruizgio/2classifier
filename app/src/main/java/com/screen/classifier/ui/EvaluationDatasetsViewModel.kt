@@ -28,7 +28,6 @@ import kotlinx.coroutines.withContext
 data class PendingCsvImport(
     val sourceFileName: String?,
     val datasetName: String,
-    val hypothesisTemplate: String,
     val parsed: ParsedEvaluationDataset,
 )
 
@@ -121,7 +120,6 @@ class EvaluationDatasetsViewModel(
                         pendingImport = PendingCsvImport(
                             sourceFileName = fileName,
                             datasetName = defaultDatasetName(fileName),
-                            hypothesisTemplate = ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE,
                             parsed = result.dataset,
                         ),
                         errorMessage = null,
@@ -141,16 +139,6 @@ class EvaluationDatasetsViewModel(
             val pending = current.pendingImport ?: return@update current
             current.copy(
                 pendingImport = pending.copy(datasetName = name),
-                errorMessage = null,
-            )
-        }
-    }
-
-    fun updatePendingHypothesisTemplate(template: String) {
-        interaction.update { current ->
-            val pending = current.pendingImport ?: return@update current
-            current.copy(
-                pendingImport = pending.copy(hypothesisTemplate = template),
                 errorMessage = null,
             )
         }
@@ -180,7 +168,7 @@ class EvaluationDatasetsViewModel(
                     name = cleanName,
                     sourceFileName = pending.sourceFileName,
                     parsed = pending.parsed,
-                    hypothesisTemplate = pending.hypothesisTemplate,
+                    hypothesisTemplate = ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE,
                 )
             }
             interaction.update { current ->

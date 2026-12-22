@@ -313,6 +313,25 @@ class SessionClassificationTest {
         assertEquals(1, classificationRepository.getScoresForRun(runId).size)
     }
 
+    @Test
+    fun defaultCandidateLabelIsPoliticsAndRemovalUpdatesList() {
+        assertEquals("politics", SessionClassificationDefaults.DEFAULT_CANDIDATE_LABELS_TEXT)
+        assertEquals(listOf("politics"), SessionClassificationDefaults.DEFAULT_CANDIDATE_LABELS)
+
+        assertEquals(
+            "politics, climate",
+            SessionClassificationDefaults.removeCandidateLabel("politics, economy, climate", "economy"),
+        )
+        assertEquals(
+            "",
+            SessionClassificationDefaults.removeCandidateLabel("politics", "politics"),
+        )
+        assertEquals(
+            "politics, economy",
+            SessionClassificationDefaults.removeCandidateLabel(" politics ; economy , politics ", "sports"),
+        )
+    }
+
     private class CountingFakeZeroShotClassifier : ZeroShotClassifier {
         var invocationCount: Int = 0
             private set

@@ -60,7 +60,6 @@ fun EvaluationDatasetsScreen(
     uiState: EvaluationDatasetsUiState,
     onPickCsvFile: (Uri) -> Unit,
     onUpdatePendingName: (String) -> Unit,
-    onUpdatePendingTemplate: (String) -> Unit,
     onConfirmImport: () -> Unit,
     onDismissPendingImport: () -> Unit,
     onSelectDataset: (Long) -> Unit,
@@ -240,7 +239,6 @@ fun EvaluationDatasetsScreen(
             pending = pending,
             isSaving = uiState.isSavingImport,
             onNameChanged = onUpdatePendingName,
-            onTemplateChanged = onUpdatePendingTemplate,
             onConfirm = onConfirmImport,
             onDismiss = onDismissPendingImport,
         )
@@ -564,7 +562,6 @@ private fun ConfirmCsvImportDialog(
     pending: PendingCsvImport,
     isSaving: Boolean,
     onNameChanged: (String) -> Unit,
-    onTemplateChanged: (String) -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -581,15 +578,6 @@ private fun ConfirmCsvImportDialog(
                     value = pending.datasetName,
                     onValueChange = onNameChanged,
                     label = { Text("Dataset name") },
-                    singleLine = true,
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = pending.hypothesisTemplate,
-                    onValueChange = onTemplateChanged,
-                    label = { Text("NLI hypothesis template") },
-                    supportingText = { Text("Use {} where each candidate label is inserted.") },
                     singleLine = true,
                     enabled = !isSaving,
                     modifier = Modifier.fillMaxWidth(),

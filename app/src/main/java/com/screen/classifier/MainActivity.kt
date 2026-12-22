@@ -254,7 +254,6 @@ class MainActivity : ComponentActivity() {
                                     onSelectType = detailViewModel::selectType,
                                     onSearchQueryChanged = detailViewModel::updateSearchQuery,
                                     onCandidateLabelsChanged = detailViewModel::updateCandidateLabelsText,
-                                    onHypothesisTemplateChanged = detailViewModel::updateHypothesisTemplate,
                                     onRunClassification = detailViewModel::runClassification,
                                     onCancelClassification = detailViewModel::cancelClassification,
                                     onThresholdChanged = detailViewModel::updateConfidenceThreshold,
@@ -346,7 +345,6 @@ class MainActivity : ComponentActivity() {
                                         evaluationDatasetsViewModel.onCsvFileSelected(this, uri)
                                     },
                                     onUpdatePendingName = evaluationDatasetsViewModel::updatePendingDatasetName,
-                                    onUpdatePendingTemplate = evaluationDatasetsViewModel::updatePendingHypothesisTemplate,
                                     onConfirmImport = evaluationDatasetsViewModel::confirmImport,
                                     onDismissPendingImport = evaluationDatasetsViewModel::dismissPendingImport,
                                     onSelectDataset = { datasetId ->
@@ -378,7 +376,6 @@ class MainActivity : ComponentActivity() {
                                 onClearFiles = modelSetupViewModel::clearModelFiles,
                                 onTestTextChanged = modelSetupViewModel::updateTestText,
                                 onCandidateLabelsChanged = modelSetupViewModel::updateCandidateLabels,
-                                onHypothesisTemplateChanged = modelSetupViewModel::updateHypothesisTemplate,
                                 onRunTest = modelSetupViewModel::runTestClassification,
                                 modifier = Modifier.padding(innerPadding),
                             )
