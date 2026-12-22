@@ -11,8 +11,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         SessionEntity::class,
         ContentUnitEntity::class,
+        EvaluationDatasetEntity::class,
+        EvaluationUnitEntity::class,
+        EvaluationScoreEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -20,6 +23,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun sessionDao(): SessionDao
 
     abstract fun contentUnitDao(): ContentUnitDao
+
+    abstract fun evaluationDatasetDao(): EvaluationDatasetDao
 
     companion object {
         private const val DATABASE_NAME = "instagram_classifier.db"
@@ -46,13 +51,69 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `evaluation_datasets` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `source_file_name` TEXT,
+                        `imported_at_millis` INTEGER NOT NULL,
+                        `candidate_labels` TEXT NOT NULL,
+                        `hypothesis_template` TEXT NOT NULL,
+                        `classification_status` TEXT NOT NULL,
+                        `classified_unit_count` INTEGER NOT NULL,
+                        `classified_at_millis` INTEGER,
+                        `last_error` TEXT
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `evaluation_units` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `dataset_id` INTEGER NOT NULL,
+                        `row_index` INTEGER NOT NULL,
+                        `text` TEXT NOT NULL,
+                        `ground_truth_labels` TEXT NOT NULL,
+                        FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_evaluation_units_dataset_id` ON `evaluation_units` (`dataset_id`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `evaluation_scores` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `dataset_id` INTEGER NOT NULL,
+                        `unit_id` INTEGER NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `probability` REAL NOT NULL,
+                        `scored_at_millis` INTEGER NOT NULL,
+                        FOREIGN KEY(`dataset_id`) REFERENCES `evaluation_datasets`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`unit_id`) REFERENCES `evaluation_units`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_evaluation_scores_dataset_id` ON `evaluation_scores` (`dataset_id`)",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_evaluation_scores_unit_id_label` ON `evaluation_scores` (`unit_id`, `label`)",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
         }
     }

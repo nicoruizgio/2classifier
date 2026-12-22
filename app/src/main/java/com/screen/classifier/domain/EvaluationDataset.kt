@@ -1,0 +1,54 @@
+package com.screen.classifier.domain
+
+import com.screen.classifier.classifier.ZeroShotClassifier
+
+enum class EvaluationClassificationStatus {
+    NOT_CLASSIFIED,
+    QUEUED,
+    RUNNING,
+    COMPLETED,
+    CANCELLED,
+    FAILED;
+
+    val isInProgress: Boolean
+        get() = this == QUEUED || this == RUNNING
+
+    companion object {
+        fun fromStorageValue(raw: String): EvaluationClassificationStatus =
+            entries.firstOrNull { it.name == raw } ?: NOT_CLASSIFIED
+    }
+}
+
+data class EvaluationDataset(
+    val id: Long,
+    val name: String,
+    val sourceFileName: String?,
+    val importedAtMillis: Long,
+    val unitCount: Int,
+    val candidateLabels: List<String>,
+    val hypothesisTemplate: String = ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE,
+    val classificationStatus: EvaluationClassificationStatus = EvaluationClassificationStatus.NOT_CLASSIFIED,
+    val classifiedUnitCount: Int = 0,
+    val classifiedAtMillis: Long? = null,
+    val lastError: String? = null,
+) {
+    val progressFraction: Float
+        get() = if (unitCount <= 0) 0f else (classifiedUnitCount.toFloat() / unitCount.toFloat()).coerceIn(0f, 1f)
+}
+
+data class EvaluationUnit(
+    val id: Long,
+    val datasetId: Long,
+    val rowIndex: Int,
+    val text: String,
+    val groundTruthLabels: List<String>,
+)
+
+data class EvaluationScore(
+    val id: Long,
+    val datasetId: Long,
+    val unitId: Long,
+    val label: String,
+    val probability: Float,
+    val scoredAtMillis: Long,
+)

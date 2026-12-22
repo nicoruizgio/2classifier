@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Memory
@@ -33,6 +34,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.screen.classifier.accessibility.AccessibilityStatusChecker
 import com.screen.classifier.inspector.InspectorDumpSharer
+import com.screen.classifier.ui.EvaluationDatasetsScreen
+import com.screen.classifier.ui.EvaluationDatasetsViewModel
 import com.screen.classifier.ui.InspectorScreen
 import com.screen.classifier.ui.InspectorViewModel
 import com.screen.classifier.ui.ModelSetupScreen
@@ -45,6 +48,7 @@ import com.screen.classifier.ui.theme.ClassifierTheme
 
 private enum class MainTab(val label: String, val title: String) {
     SESSIONS("Sessions", "Instagram Classifier"),
+    EVALUATION("Evaluate", "Evaluation Datasets"),
     MODEL("Model", "Model Setup & Test"),
     INSPECTOR("Inspector", "Accessibility Inspector"),
 }
@@ -93,6 +97,14 @@ class MainActivity : ComponentActivity() {
                     ),
                 )
 
+                val evaluationDatasetsViewModel: EvaluationDatasetsViewModel = viewModel(
+                    factory = EvaluationDatasetsViewModel.Factory(
+                        repository = app.evaluationDatasetRepository,
+                        workScheduler = app.evaluationWorkScheduler,
+                        classifierManager = app.classifierManager,
+                    ),
+                )
+
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
@@ -100,6 +112,7 @@ class MainActivity : ComponentActivity() {
                             sessionListViewModel.refreshAccessibilityStatus()
                             inspectorViewModel.refresh()
                             modelSetupViewModel.refresh()
+                            evaluationDatasetsViewModel.refreshModelStatus()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -111,6 +124,7 @@ class MainActivity : ComponentActivity() {
                 val sessionListUiState by sessionListViewModel.uiState.collectAsStateWithLifecycle()
                 val inspectorUiState by inspectorViewModel.uiState.collectAsStateWithLifecycle()
                 val modelSetupUiState by modelSetupViewModel.uiState.collectAsStateWithLifecycle()
+                val evaluationUiState by evaluationDatasetsViewModel.uiState.collectAsStateWithLifecycle()
 
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
@@ -152,6 +166,20 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                                 label = { Text(MainTab.SESSIONS.label) },
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == MainTab.EVALUATION,
+                                onClick = {
+                                    selectedTab = MainTab.EVALUATION
+                                    evaluationDatasetsViewModel.refreshModelStatus()
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Assessment,
+                                        contentDescription = MainTab.EVALUATION.label,
+                                    )
+                                },
+                                label = { Text(MainTab.EVALUATION.label) },
                             )
                             NavigationBarItem(
                                 selected = selectedTab == MainTab.MODEL,
@@ -216,6 +244,23 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier.padding(innerPadding),
                                 )
                             }
+                        }
+                        MainTab.EVALUATION -> {
+                            EvaluationDatasetsScreen(
+                                uiState = evaluationUiState,
+                                onPickCsvFile = { uri ->
+                                    evaluationDatasetsViewModel.onCsvFileSelected(this, uri)
+                                },
+                                onUpdatePendingName = evaluationDatasetsViewModel::updatePendingDatasetName,
+                                onUpdatePendingTemplate = evaluationDatasetsViewModel::updatePendingHypothesisTemplate,
+                                onConfirmImport = evaluationDatasetsViewModel::confirmImport,
+                                onDismissPendingImport = evaluationDatasetsViewModel::dismissPendingImport,
+                                onRunClassification = evaluationDatasetsViewModel::runClassification,
+                                onCancelClassification = evaluationDatasetsViewModel::cancelClassification,
+                                onDeleteDataset = evaluationDatasetsViewModel::deleteDataset,
+                                onDismissMessages = evaluationDatasetsViewModel::dismissMessages,
+                                modifier = Modifier.padding(innerPadding),
+                            )
                         }
                         MainTab.MODEL -> {
                             ModelSetupScreen(

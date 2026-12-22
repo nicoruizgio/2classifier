@@ -5,8 +5,11 @@ import android.content.Context
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.LocalModelStore
 import com.screen.classifier.data.ContentUnitRepository
+import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.data.local.AppDatabase
+import com.screen.classifier.evaluation.EvaluationWorkScheduler
+import com.screen.classifier.evaluation.WorkManagerEvaluationWorkScheduler
 import com.screen.classifier.inspector.AccessibilityInspectorRecorder
 import com.screen.classifier.inspector.InspectorDumpStore
 import com.screen.classifier.session.SessionCoordinator
@@ -20,6 +23,12 @@ class ClassifierApplication : Application() {
         private set
 
     lateinit var contentUnitRepository: ContentUnitRepository
+        private set
+
+    lateinit var evaluationDatasetRepository: EvaluationDatasetRepository
+        private set
+
+    lateinit var evaluationWorkScheduler: EvaluationWorkScheduler
         private set
 
     lateinit var sessionCoordinator: SessionCoordinator
@@ -42,6 +51,11 @@ class ClassifierApplication : Application() {
         database = AppDatabase.create(this)
         sessionRepository = SessionRepository(database.sessionDao())
         contentUnitRepository = ContentUnitRepository(database.contentUnitDao())
+        evaluationDatasetRepository = EvaluationDatasetRepository(database.evaluationDatasetDao())
+        evaluationWorkScheduler = WorkManagerEvaluationWorkScheduler(
+            context = this,
+            repository = evaluationDatasetRepository,
+        )
         sessionCoordinator = SessionCoordinator(
             sessionRepository = sessionRepository,
             contentUnitRepository = contentUnitRepository,

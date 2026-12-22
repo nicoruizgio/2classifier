@@ -67,6 +67,9 @@ dependencies {
     implementation("androidx.room:room-ktx:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")
 
+    val workVersion = "2.10.0"
+    implementation("androidx.work:work-runtime-ktx:$workVersion")
+
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
 
     val onnxRuntimeVersion = "1.20.0"
@@ -78,4 +81,5 @@ dependencies {
     testImplementation("androidx.test:core-ktx:1.6.1")
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.room:room-testing:$roomVersion")
+    testImplementation("androidx.work:work-testing:$workVersion")
 }
