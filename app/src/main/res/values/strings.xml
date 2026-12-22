@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Instagram Classifier</string>
+    <string name="accessibility_service_label">Instagram Content Classifier</string>
+    <string name="accessibility_service_description">Detects Instagram foreground sessions and captures Instagram text content locally on this device for academic research. Non-Instagram apps are never captured.</string>
+</resources>

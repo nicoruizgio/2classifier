@@ -1,0 +1,38 @@
+package com.screen.classifier.ui
+
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+object SessionFormatters {
+
+    private val dateTimeFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("MMM d, yyyy · HH:mm:ss", Locale.getDefault())
+
+    fun formatTimestamp(
+        epochMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): String {
+        return Instant.ofEpochMilli(epochMillis)
+            .atZone(zoneId)
+            .format(dateTimeFormatter)
+    }
+
+    fun formatDuration(durationMillis: Long): String {
+        val safeMillis = durationMillis.coerceAtLeast(0L)
+        val totalSeconds = safeMillis / 1_000L
+        if (totalSeconds == 0L) {
+            return if (safeMillis > 0L) "< 1s" else "0s"
+        }
+        val hours = totalSeconds / 3_600L
+        val minutes = (totalSeconds % 3_600L) / 60L
+        val seconds = totalSeconds % 60L
+
+        return buildString {
+            if (hours > 0L) append("${hours}h ")
+            if (minutes > 0L || hours > 0L) append("${minutes}m ")
+            append("${seconds}s")
+        }.trim()
+    }
+}
