@@ -28,6 +28,9 @@ class InstagramAccessibilityService : AccessibilityService() {
 
     private var screenOffReceiverRegistered = false
 
+    @Volatile
+    private var lastContentCaptureMillis: Long = 0L
+
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
@@ -61,21 +64,45 @@ class InstagramAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (inspectorRecorder.shouldCaptureNow()) {
-            val rootNode = rootInActiveWindow ?: return
-            val snapshot = AccessibilitySnapshotMapper.captureSnapshot(
-                rootNode = rootNode,
-                eventPackageName = packageName,
-                eventType = event.eventType,
-                eventClassName = event.className,
-                capturedAtMillis = System.currentTimeMillis(),
-            )
-            if (snapshot != null) {
-                serviceScope.launch {
-                    inspectorRecorder.recordSnapshot(snapshot)
-                }
+        val nowMillis = System.currentTimeMillis()
+        val shouldRecordInspector = inspectorRecorder.shouldCaptureNow()
+        val shouldCaptureContent = shouldCaptureContentNow(event.eventType, nowMillis)
+        if (!shouldRecordInspector && !shouldCaptureContent) {
+            return
+        }
+
+        val rootNode = rootInActiveWindow ?: return
+        val snapshot = AccessibilitySnapshotMapper.captureSnapshot(
+            rootNode = rootNode,
+            eventPackageName = packageName,
+            eventType = event.eventType,
+            eventClassName = event.className,
+            capturedAtMillis = nowMillis,
+        ) ?: return
+
+        if (shouldCaptureContent) {
+            lastContentCaptureMillis = nowMillis
+            serviceScope.launch {
+                sessionCoordinator.onInstagramSnapshot(snapshot)
             }
         }
+        if (shouldRecordInspector) {
+            serviceScope.launch {
+                inspectorRecorder.recordSnapshot(snapshot)
+            }
+        }
+    }
+
+    private fun shouldCaptureContentNow(eventType: Int, nowMillis: Long): Boolean {
+        val isRelevantEvent = eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+            eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (!isRelevantEvent) return false
+        return nowMillis - lastContentCaptureMillis >= CONTENT_CAPTURE_THROTTLE_MILLIS
+    }
+
+    companion object {
+        private const val CONTENT_CAPTURE_THROTTLE_MILLIS = 350L
     }
 
     override fun onInterrupt() {

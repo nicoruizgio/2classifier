@@ -1,0 +1,1328 @@
+{
+  "capturedAtMillis": 1797938894785,
+  "packageName": "com.instagram.android",
+  "eventType": "TYPE_WINDOW_CONTENT_CHANGED",
+  "eventClassName": "androidx.viewpager.widget.ViewPager",
+  "root": {
+    "className": "android.widget.FrameLayout",
+    "viewIdResourceName": null,
+    "text": null,
+    "contentDescription": null,
+    "boundsInScreen": {
+      "left": 0,
+      "top": 0,
+      "right": 1080,
+      "bottom": 2424
+    },
+    "isVisibleToUser": true,
+    "isClickable": false,
+    "isScrollable": false,
+    "isCheckable": false,
+    "isChecked": false,
+    "isEnabled": true,
+    "children": [
+      {
+        "className": "androidx.viewpager.widget.ViewPager",
+        "viewIdResourceName": "com.instagram.android:id\/swipeable_tab_view_pager",
+        "text": null,
+        "contentDescription": null,
+        "boundsInScreen": {
+          "left": 0,
+          "top": 173,
+          "right": 1080,
+          "bottom": 2424
+        },
+        "isVisibleToUser": true,
+        "isClickable": false,
+        "isScrollable": true,
+        "isCheckable": false,
+        "isChecked": false,
+        "isEnabled": true,
+        "children": [
+          {
+            "className": "android.widget.FrameLayout",
+            "viewIdResourceName": null,
+            "text": null,
+            "contentDescription": null,
+            "boundsInScreen": {
+              "left": 0,
+              "top": 173,
+              "right": 1080,
+              "bottom": 2424
+            },
+            "isVisibleToUser": true,
+            "isClickable": false,
+            "isScrollable": false,
+            "isCheckable": false,
+            "isChecked": false,
+            "isEnabled": true,
+            "children": [
+              {
+                "className": "androidx.recyclerview.widget.RecyclerView",
+                "viewIdResourceName": "android:id\/list",
+                "text": null,
+                "contentDescription": null,
+                "boundsInScreen": {
+                  "left": 0,
+                  "top": 173,
+                  "right": 1080,
+                  "bottom": 2424
+                },
+                "isVisibleToUser": true,
+                "isClickable": false,
+                "isScrollable": true,
+                "isCheckable": false,
+                "isChecked": false,
+                "isEnabled": true,
+                "children": [
+                  {
+                    "className": "android.view.ViewGroup",
+                    "viewIdResourceName": null,
+                    "text": null,
+                    "contentDescription": null,
+                    "boundsInScreen": {
+                      "left": 0,
+                      "top": 173,
+                      "right": 1080,
+                      "bottom": 1694
+                    },
+                    "isVisibleToUser": true,
+                    "isClickable": false,
+                    "isScrollable": false,
+                    "isCheckable": false,
+                    "isChecked": false,
+                    "isEnabled": true,
+                    "children": [
+                      {
+                        "className": "android.view.ViewGroup",
+                        "viewIdResourceName": "com.instagram.android:id\/video_container",
+                        "text": null,
+                        "contentDescription": null,
+                        "boundsInScreen": {
+                          "left": 0,
+                          "top": 173,
+                          "right": 1080,
+                          "bottom": 1694
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": false,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": [
+                          {
+                            "className": "android.view.ViewGroup",
+                            "viewIdResourceName": "com.instagram.android:id\/video_container",
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 0,
+                              "top": 173,
+                              "right": 1080,
+                              "bottom": 1694
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": false,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.view.ViewGroup",
+                                "viewIdResourceName": null,
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 0,
+                                  "top": 173,
+                                  "right": 1080,
+                                  "bottom": 1694
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.view.ViewGroup",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 540,
+                                      "top": 734,
+                                      "right": 540,
+                                      "bottom": 734
+                                    },
+                                    "isVisibleToUser": false,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  },
+                                  {
+                                    "className": "android.view.ViewGroup",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 0,
+                                      "top": 1589,
+                                      "right": 1080,
+                                      "bottom": 1694
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": [
+                                      {
+                                        "className": "android.view.ViewGroup",
+                                        "viewIdResourceName": null,
+                                        "text": null,
+                                        "contentDescription": null,
+                                        "boundsInScreen": {
+                                          "left": 938,
+                                          "top": 1589,
+                                          "right": 1080,
+                                          "bottom": 1694
+                                        },
+                                        "isVisibleToUser": true,
+                                        "isClickable": true,
+                                        "isScrollable": false,
+                                        "isCheckable": false,
+                                        "isChecked": false,
+                                        "isEnabled": true,
+                                        "children": [
+                                          {
+                                            "className": "android.widget.LinearLayout",
+                                            "viewIdResourceName": null,
+                                            "text": null,
+                                            "contentDescription": "Turn sound on",
+                                            "boundsInScreen": {
+                                              "left": 975,
+                                              "top": 1589,
+                                              "right": 1043,
+                                              "bottom": 1657
+                                            },
+                                            "isVisibleToUser": true,
+                                            "isClickable": false,
+                                            "isScrollable": false,
+                                            "isCheckable": false,
+                                            "isChecked": false,
+                                            "isEnabled": true,
+                                            "children": []
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "className": "android.view.ViewGroup",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 0,
+                                      "top": 1694,
+                                      "right": 938,
+                                      "bottom": 1694
+                                    },
+                                    "isVisibleToUser": false,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.widget.FrameLayout",
+                            "viewIdResourceName": "com.instagram.android:id\/media_group",
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 0,
+                              "top": 173,
+                              "right": 1080,
+                              "bottom": 1694
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": []
+                          }
+                        ]
+                      },
+                      {
+                        "className": "android.view.ViewGroup",
+                        "viewIdResourceName": null,
+                        "text": null,
+                        "contentDescription": null,
+                        "boundsInScreen": {
+                          "left": 0,
+                          "top": 173,
+                          "right": 1080,
+                          "bottom": 102
+                        },
+                        "isVisibleToUser": false,
+                        "isClickable": false,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": []
+                      },
+                      {
+                        "className": "android.view.ViewGroup",
+                        "viewIdResourceName": "com.instagram.android:id\/row_feed_profile_header",
+                        "text": null,
+                        "contentDescription": "dwnews posted a video 5 days ago",
+                        "boundsInScreen": {
+                          "left": 0,
+                          "top": 173,
+                          "right": 1080,
+                          "bottom": -89
+                        },
+                        "isVisibleToUser": false,
+                        "isClickable": false,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": [
+                          {
+                            "className": "android.widget.Button",
+                            "viewIdResourceName": "com.instagram.android:id\/feed_header_avatar_tap_target",
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 0,
+                              "top": 173,
+                              "right": 128,
+                              "bottom": -89
+                            },
+                            "isVisibleToUser": false,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.widget.ImageView",
+                                "viewIdResourceName": "com.instagram.android:id\/row_feed_photo_profile_imageview",
+                                "text": null,
+                                "contentDescription": "Profile picture of dwnews",
+                                "boundsInScreen": {
+                                  "left": 39,
+                                  "top": 173,
+                                  "right": 118,
+                                  "bottom": -118
+                                },
+                                "isVisibleToUser": false,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.widget.Button",
+                            "viewIdResourceName": "com.instagram.android:id\/row_feed_photo_profile_name",
+                            "text": "dwnews, Verified",
+                            "contentDescription": "dwnews, Verified",
+                            "boundsInScreen": {
+                              "left": 128,
+                              "top": 173,
+                              "right": 965,
+                              "bottom": -160
+                            },
+                            "isVisibleToUser": false,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": []
+                          },
+                          {
+                            "className": "android.widget.Button",
+                            "viewIdResourceName": "com.instagram.android:id\/secondary_label",
+                            "text": " dwnews · Original audio",
+                            "contentDescription": " dwnews · Original audio",
+                            "boundsInScreen": {
+                              "left": 128,
+                              "top": 173,
+                              "right": 965,
+                              "bottom": -89
+                            },
+                            "isVisibleToUser": false,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": []
+                          },
+                          {
+                            "className": "android.widget.ImageView",
+                            "viewIdResourceName": "com.instagram.android:id\/media_option_button",
+                            "text": null,
+                            "contentDescription": "More actions for this post",
+                            "boundsInScreen": {
+                              "left": 965,
+                              "top": 173,
+                              "right": 1080,
+                              "bottom": -94
+                            },
+                            "isVisibleToUser": false,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "className": "android.view.ViewGroup",
+                    "viewIdResourceName": null,
+                    "text": null,
+                    "contentDescription": null,
+                    "boundsInScreen": {
+                      "left": 0,
+                      "top": 1694,
+                      "right": 1080,
+                      "bottom": 2094
+                    },
+                    "isVisibleToUser": true,
+                    "isClickable": false,
+                    "isScrollable": false,
+                    "isCheckable": false,
+                    "isChecked": false,
+                    "isEnabled": true,
+                    "children": [
+                      {
+                        "className": "android.view.ViewGroup",
+                        "viewIdResourceName": "com.instagram.android:id\/row_feed_view_group_buttons",
+                        "text": null,
+                        "contentDescription": null,
+                        "boundsInScreen": {
+                          "left": 0,
+                          "top": 1694,
+                          "right": 1080,
+                          "bottom": 1815
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": false,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": [
+                          {
+                            "className": "android.view.ViewGroup",
+                            "viewIdResourceName": null,
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 32,
+                              "top": 1694,
+                              "right": 106,
+                              "bottom": 1815
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": "com.instagram.android:id\/row_feed_button_like",
+                                "text": null,
+                                "contentDescription": "Like",
+                                "boundsInScreen": {
+                                  "left": 32,
+                                  "top": 1723,
+                                  "right": 95,
+                                  "bottom": 1786
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.widget.Button",
+                            "viewIdResourceName": null,
+                            "text": "742",
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 106,
+                              "top": 1694,
+                              "right": 169,
+                              "bottom": 1815
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": []
+                          },
+                          {
+                            "className": "android.view.ViewGroup",
+                            "viewIdResourceName": null,
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 169,
+                              "top": 1694,
+                              "right": 275,
+                              "bottom": 1815
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": "com.instagram.android:id\/row_feed_button_comment",
+                                "text": null,
+                                "contentDescription": "Comment",
+                                "boundsInScreen": {
+                                  "left": 201,
+                                  "top": 1694,
+                                  "right": 264,
+                                  "bottom": 1815
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.widget.Button",
+                            "viewIdResourceName": null,
+                            "text": "23",
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 275,
+                              "top": 1694,
+                              "right": 319,
+                              "bottom": 1815
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": []
+                          },
+                          {
+                            "className": "android.widget.Button",
+                            "viewIdResourceName": "com.instagram.android:id\/reposts_ufi_icon",
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 319,
+                              "top": 1694,
+                              "right": 480,
+                              "bottom": 1815
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": false,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.view.ViewGroup",
+                                "viewIdResourceName": null,
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 319,
+                                  "top": 1694,
+                                  "right": 436,
+                                  "bottom": 1815
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.widget.Button",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": "Repost",
+                                    "boundsInScreen": {
+                                      "left": 351,
+                                      "top": 1694,
+                                      "right": 425,
+                                      "bottom": 1815
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": null,
+                                "text": "33",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 436,
+                                  "top": 1694,
+                                  "right": 480,
+                                  "bottom": 1815
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.view.ViewGroup",
+                            "viewIdResourceName": null,
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 496,
+                              "top": 1694,
+                              "right": 586,
+                              "bottom": 1815
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.view.ViewGroup",
+                                "viewIdResourceName": "com.instagram.android:id\/row_feed_button_share",
+                                "text": null,
+                                "contentDescription": "Send post. 274 shares. Button. Double tap to choose who to send this post to.",
+                                "boundsInScreen": {
+                                  "left": 512,
+                                  "top": 1694,
+                                  "right": 575,
+                                  "bottom": 1815
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.widget.Button",
+                            "viewIdResourceName": "com.instagram.android:id\/row_feed_button_save",
+                            "text": null,
+                            "contentDescription": "Add to Saved",
+                            "boundsInScreen": {
+                              "left": 958,
+                              "top": 1694,
+                              "right": 1074,
+                              "bottom": 1804
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": []
+                          }
+                        ]
+                      },
+                      {
+                        "className": "android.view.ViewGroup",
+                        "viewIdResourceName": null,
+                        "text": null,
+                        "contentDescription": null,
+                        "boundsInScreen": {
+                          "left": 0,
+                          "top": 1815,
+                          "right": 1080,
+                          "bottom": 2022
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": false,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": [
+                          {
+                            "className": "com.instagram.ui.widget.textview.IgTextLayoutView",
+                            "viewIdResourceName": null,
+                            "text": "dwnews Thick black smoke billowed from a petrochemical plant east of Houston, Texas, prompting school closures and a shelter-in-place order. No injuries have been reported, according to local media. #dwnews #houston",
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 32,
+                              "top": 1815,
+                              "right": 1080,
+                              "bottom": 2011
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": false,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": null,
+                                "text": null,
+                                "contentDescription": "dwnews",
+                                "boundsInScreen": {
+                                  "left": 32,
+                                  "top": 1815,
+                                  "right": 175,
+                                  "bottom": 1859
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": null,
+                                "text": null,
+                                "contentDescription": "#dwnews",
+                                "boundsInScreen": {
+                                  "left": 461,
+                                  "top": 1962,
+                                  "right": 628,
+                                  "bottom": 2006
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": null,
+                                "text": null,
+                                "contentDescription": "#houston",
+                                "boundsInScreen": {
+                                  "left": 637,
+                                  "top": 1962,
+                                  "right": 800,
+                                  "bottom": 2006
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "className": "android.widget.TextView",
+                        "viewIdResourceName": null,
+                        "text": "5 days ago",
+                        "contentDescription": "5 days ago",
+                        "boundsInScreen": {
+                          "left": 0,
+                          "top": 2022,
+                          "right": 1080,
+                          "bottom": 2063
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": false,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "className": "android.view.ViewGroup",
+                    "viewIdResourceName": null,
+                    "text": null,
+                    "contentDescription": null,
+                    "boundsInScreen": {
+                      "left": 0,
+                      "top": 2094,
+                      "right": 1080,
+                      "bottom": 2231
+                    },
+                    "isVisibleToUser": true,
+                    "isClickable": false,
+                    "isScrollable": false,
+                    "isCheckable": false,
+                    "isChecked": false,
+                    "isEnabled": true,
+                    "children": [
+                      {
+                        "className": "android.view.ViewGroup",
+                        "viewIdResourceName": "com.instagram.android:id\/row_feed_profile_header",
+                        "text": null,
+                        "contentDescription": "dwnews posted a photo 7 days ago",
+                        "boundsInScreen": {
+                          "left": 0,
+                          "top": 2094,
+                          "right": 1080,
+                          "bottom": 2231
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": false,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": [
+                          {
+                            "className": "android.widget.Button",
+                            "viewIdResourceName": "com.instagram.android:id\/feed_header_avatar_tap_target",
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 0,
+                              "top": 2094,
+                              "right": 128,
+                              "bottom": 2231
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.widget.ImageView",
+                                "viewIdResourceName": "com.instagram.android:id\/row_feed_photo_profile_imageview",
+                                "text": null,
+                                "contentDescription": "Profile picture of dwnews",
+                                "boundsInScreen": {
+                                  "left": 39,
+                                  "top": 2123,
+                                  "right": 118,
+                                  "bottom": 2202
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.widget.Button",
+                            "viewIdResourceName": "com.instagram.android:id\/row_feed_photo_profile_name",
+                            "text": "dwnews, Verified",
+                            "contentDescription": "dwnews, Verified",
+                            "boundsInScreen": {
+                              "left": 128,
+                              "top": 2094,
+                              "right": 965,
+                              "bottom": 2231
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": []
+                          },
+                          {
+                            "className": "android.widget.ImageView",
+                            "viewIdResourceName": "com.instagram.android:id\/media_option_button",
+                            "text": null,
+                            "contentDescription": "More actions for this post",
+                            "boundsInScreen": {
+                              "left": 965,
+                              "top": 2099,
+                              "right": 1080,
+                              "bottom": 2226
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "className": "android.view.ViewGroup",
+                    "viewIdResourceName": null,
+                    "text": null,
+                    "contentDescription": null,
+                    "boundsInScreen": {
+                      "left": 0,
+                      "top": 2231,
+                      "right": 1080,
+                      "bottom": 2424
+                    },
+                    "isVisibleToUser": true,
+                    "isClickable": false,
+                    "isScrollable": false,
+                    "isCheckable": false,
+                    "isChecked": false,
+                    "isEnabled": true,
+                    "children": [
+                      {
+                        "className": "android.view.ViewGroup",
+                        "viewIdResourceName": "com.instagram.android:id\/row_feed_photo_imageview",
+                        "text": null,
+                        "contentDescription": null,
+                        "boundsInScreen": {
+                          "left": 0,
+                          "top": 2231,
+                          "right": 1080,
+                          "bottom": 2424
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": false,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": [
+                          {
+                            "className": "android.widget.FrameLayout",
+                            "viewIdResourceName": "com.instagram.android:id\/media_group",
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 0,
+                              "top": 2231,
+                              "right": 1080,
+                              "bottom": 2424
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.widget.FrameLayout",
+                                "viewIdResourceName": "com.instagram.android:id\/row_feed_photo_imageview",
+                                "text": null,
+                                "contentDescription": "Photo by DW News, 961 likes, 31 comments",
+                                "boundsInScreen": {
+                                  "left": 0,
+                                  "top": 2231,
+                                  "right": 1080,
+                                  "bottom": 2424
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.view.ViewGroup",
+                            "viewIdResourceName": "com.instagram.android:id\/row_feed_photo_imageview",
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 0,
+                              "top": 2231,
+                              "right": 1080,
+                              "bottom": 2424
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": false,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.view.ViewGroup",
+                                "viewIdResourceName": null,
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 0,
+                                  "top": 2231,
+                                  "right": 1080,
+                                  "bottom": 2424
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.view.ViewGroup",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 540,
+                                      "top": 2906,
+                                      "right": 540,
+                                      "bottom": 2424
+                                    },
+                                    "isVisibleToUser": false,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "className": "android.widget.ImageView",
+                "viewIdResourceName": "com.instagram.android:id\/action_bar_left_button",
+                "text": null,
+                "contentDescription": "Create",
+                "boundsInScreen": {
+                  "left": 0,
+                  "top": 173,
+                  "right": 127,
+                  "bottom": 173
+                },
+                "isVisibleToUser": false,
+                "isClickable": true,
+                "isScrollable": false,
+                "isCheckable": false,
+                "isChecked": false,
+                "isEnabled": true,
+                "children": []
+              },
+              {
+                "className": "android.widget.ViewAnimator",
+                "viewIdResourceName": "com.instagram.android:id\/action_bar_title_view",
+                "text": null,
+                "contentDescription": null,
+                "boundsInScreen": {
+                  "left": 127,
+                  "top": 173,
+                  "right": 953,
+                  "bottom": 153
+                },
+                "isVisibleToUser": false,
+                "isClickable": true,
+                "isScrollable": false,
+                "isCheckable": false,
+                "isChecked": false,
+                "isEnabled": true,
+                "children": [
+                  {
+                    "className": "android.widget.TextView",
+                    "viewIdResourceName": "com.instagram.android:id\/title_text",
+                    "text": "For you",
+                    "contentDescription": null,
+                    "boundsInScreen": {
+                      "left": 411,
+                      "top": 173,
+                      "right": 619,
+                      "bottom": 114
+                    },
+                    "isVisibleToUser": false,
+                    "isClickable": false,
+                    "isScrollable": false,
+                    "isCheckable": false,
+                    "isChecked": false,
+                    "isEnabled": true,
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "className": "android.widget.FrameLayout",
+                "viewIdResourceName": "com.instagram.android:id\/news_tab",
+                "text": null,
+                "contentDescription": "Notifications, Unread Notifications",
+                "boundsInScreen": {
+                  "left": 953,
+                  "top": 173,
+                  "right": 1080,
+                  "bottom": 173
+                },
+                "isVisibleToUser": false,
+                "isClickable": true,
+                "isScrollable": false,
+                "isCheckable": false,
+                "isChecked": false,
+                "isEnabled": true,
+                "children": []
+              }
+            ]
+          },
+          {
+            "className": "android.widget.FrameLayout",
+            "viewIdResourceName": null,
+            "text": null,
+            "contentDescription": null,
+            "boundsInScreen": {
+              "left": 1080,
+              "top": 173,
+              "right": 1080,
+              "bottom": 2424
+            },
+            "isVisibleToUser": false,
+            "isClickable": false,
+            "isScrollable": false,
+            "isCheckable": false,
+            "isChecked": false,
+            "isEnabled": true,
+            "children": []
+          },
+          {
+            "className": "android.widget.FrameLayout",
+            "viewIdResourceName": null,
+            "text": null,
+            "contentDescription": null,
+            "boundsInScreen": {
+              "left": 2160,
+              "top": 173,
+              "right": 1080,
+              "bottom": 2424
+            },
+            "isVisibleToUser": false,
+            "isClickable": false,
+            "isScrollable": false,
+            "isCheckable": false,
+            "isChecked": false,
+            "isEnabled": true,
+            "children": []
+          },
+          {
+            "className": "android.widget.FrameLayout",
+            "viewIdResourceName": null,
+            "text": null,
+            "contentDescription": null,
+            "boundsInScreen": {
+              "left": 3240,
+              "top": 173,
+              "right": 1080,
+              "bottom": 2424
+            },
+            "isVisibleToUser": false,
+            "isClickable": false,
+            "isScrollable": false,
+            "isCheckable": false,
+            "isChecked": false,
+            "isEnabled": true,
+            "children": []
+          },
+          {
+            "className": "android.widget.FrameLayout",
+            "viewIdResourceName": null,
+            "text": null,
+            "contentDescription": null,
+            "boundsInScreen": {
+              "left": 4320,
+              "top": 173,
+              "right": 1080,
+              "bottom": 2424
+            },
+            "isVisibleToUser": false,
+            "isClickable": false,
+            "isScrollable": false,
+            "isCheckable": false,
+            "isChecked": false,
+            "isEnabled": true,
+            "children": []
+          }
+        ]
+      },
+      {
+        "className": "android.widget.FrameLayout",
+        "viewIdResourceName": "com.instagram.android:id\/feed_tab",
+        "text": null,
+        "contentDescription": "Home",
+        "boundsInScreen": {
+          "left": 63,
+          "top": 2225,
+          "right": 253,
+          "bottom": 2351
+        },
+        "isVisibleToUser": true,
+        "isClickable": true,
+        "isScrollable": false,
+        "isCheckable": false,
+        "isChecked": false,
+        "isEnabled": true,
+        "children": []
+      },
+      {
+        "className": "android.widget.FrameLayout",
+        "viewIdResourceName": "com.instagram.android:id\/clips_tab",
+        "text": null,
+        "contentDescription": "Reels",
+        "boundsInScreen": {
+          "left": 253,
+          "top": 2225,
+          "right": 444,
+          "bottom": 2351
+        },
+        "isVisibleToUser": true,
+        "isClickable": true,
+        "isScrollable": false,
+        "isCheckable": false,
+        "isChecked": false,
+        "isEnabled": true,
+        "children": []
+      },
+      {
+        "className": "android.widget.FrameLayout",
+        "viewIdResourceName": "com.instagram.android:id\/direct_tab",
+        "text": null,
+        "contentDescription": "Message",
+        "boundsInScreen": {
+          "left": 444,
+          "top": 2225,
+          "right": 635,
+          "bottom": 2351
+        },
+        "isVisibleToUser": true,
+        "isClickable": true,
+        "isScrollable": false,
+        "isCheckable": false,
+        "isChecked": false,
+        "isEnabled": true,
+        "children": []
+      },
+      {
+        "className": "android.widget.FrameLayout",
+        "viewIdResourceName": "com.instagram.android:id\/search_tab",
+        "text": null,
+        "contentDescription": "Search and explore",
+        "boundsInScreen": {
+          "left": 635,
+          "top": 2225,
+          "right": 826,
+          "bottom": 2351
+        },
+        "isVisibleToUser": true,
+        "isClickable": true,
+        "isScrollable": false,
+        "isCheckable": false,
+        "isChecked": false,
+        "isEnabled": true,
+        "children": []
+      },
+      {
+        "className": "android.widget.FrameLayout",
+        "viewIdResourceName": "com.instagram.android:id\/profile_tab",
+        "text": null,
+        "contentDescription": "Profile",
+        "boundsInScreen": {
+          "left": 826,
+          "top": 2225,
+          "right": 1017,
+          "bottom": 2351
+        },
+        "isVisibleToUser": true,
+        "isClickable": true,
+        "isScrollable": false,
+        "isCheckable": false,
+        "isChecked": false,
+        "isEnabled": true,
+        "children": []
+      }
+    ]
+  }
+}

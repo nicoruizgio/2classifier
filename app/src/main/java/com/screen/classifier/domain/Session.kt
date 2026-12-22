@@ -9,6 +9,7 @@ data class Session(
     val id: Long,
     val startedAtMillis: Long,
     val endedAtMillis: Long?,
+    val contentUnitCount: Int = 0,
 ) {
     val isActive: Boolean
         get() = endedAtMillis == null

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.LocalModelStore
+import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.data.local.AppDatabase
 import com.screen.classifier.inspector.AccessibilityInspectorRecorder
@@ -16,6 +17,9 @@ class ClassifierApplication : Application() {
         private set
 
     lateinit var sessionRepository: SessionRepository
+        private set
+
+    lateinit var contentUnitRepository: ContentUnitRepository
         private set
 
     lateinit var sessionCoordinator: SessionCoordinator
@@ -37,7 +41,11 @@ class ClassifierApplication : Application() {
         super.onCreate()
         database = AppDatabase.create(this)
         sessionRepository = SessionRepository(database.sessionDao())
-        sessionCoordinator = SessionCoordinator(sessionRepository)
+        contentUnitRepository = ContentUnitRepository(database.contentUnitDao())
+        sessionCoordinator = SessionCoordinator(
+            sessionRepository = sessionRepository,
+            contentUnitRepository = contentUnitRepository,
+        )
 
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val initialInspectorEnabled = prefs.getBoolean(KEY_INSPECTOR_ENABLED, false)

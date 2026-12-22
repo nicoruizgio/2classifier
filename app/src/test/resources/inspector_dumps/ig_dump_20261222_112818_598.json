@@ -1,0 +1,1589 @@
+{
+  "capturedAtMillis": 1797938898598,
+  "packageName": "com.instagram.android",
+  "eventType": "TYPE_WINDOW_CONTENT_CHANGED",
+  "eventClassName": "android.widget.FrameLayout",
+  "root": {
+    "className": "android.widget.FrameLayout",
+    "viewIdResourceName": null,
+    "text": null,
+    "contentDescription": null,
+    "boundsInScreen": {
+      "left": 0,
+      "top": 0,
+      "right": 1080,
+      "bottom": 2424
+    },
+    "isVisibleToUser": true,
+    "isClickable": false,
+    "isScrollable": false,
+    "isCheckable": false,
+    "isChecked": false,
+    "isEnabled": true,
+    "children": [
+      {
+        "className": "android.widget.FrameLayout",
+        "viewIdResourceName": "com.instagram.android:id\/bottom_sheet_container",
+        "text": null,
+        "contentDescription": null,
+        "boundsInScreen": {
+          "left": 0,
+          "top": 173,
+          "right": 1080,
+          "bottom": 2424
+        },
+        "isVisibleToUser": true,
+        "isClickable": false,
+        "isScrollable": false,
+        "isCheckable": false,
+        "isChecked": false,
+        "isEnabled": true,
+        "children": [
+          {
+            "className": "android.widget.TextView",
+            "viewIdResourceName": "com.instagram.android:id\/title_text_view",
+            "text": "Comments",
+            "contentDescription": null,
+            "boundsInScreen": {
+              "left": 262,
+              "top": 886,
+              "right": 818,
+              "bottom": 989
+            },
+            "isVisibleToUser": true,
+            "isClickable": true,
+            "isScrollable": false,
+            "isCheckable": false,
+            "isChecked": false,
+            "isEnabled": true,
+            "children": []
+          },
+          {
+            "className": "androidx.compose.ui.platform.ComposeView",
+            "viewIdResourceName": null,
+            "text": null,
+            "contentDescription": null,
+            "boundsInScreen": {
+              "left": 0,
+              "top": 989,
+              "right": 1080,
+              "bottom": 2424
+            },
+            "isVisibleToUser": true,
+            "isClickable": false,
+            "isScrollable": false,
+            "isCheckable": false,
+            "isChecked": false,
+            "isEnabled": true,
+            "children": [
+              {
+                "className": "android.view.View",
+                "viewIdResourceName": null,
+                "text": null,
+                "contentDescription": null,
+                "boundsInScreen": {
+                  "left": 0,
+                  "top": 989,
+                  "right": 1080,
+                  "bottom": 2361
+                },
+                "isVisibleToUser": true,
+                "isClickable": false,
+                "isScrollable": false,
+                "isCheckable": false,
+                "isChecked": false,
+                "isEnabled": true,
+                "children": [
+                  {
+                    "className": "android.view.View",
+                    "viewIdResourceName": null,
+                    "text": null,
+                    "contentDescription": null,
+                    "boundsInScreen": {
+                      "left": 0,
+                      "top": 989,
+                      "right": 1080,
+                      "bottom": 2361
+                    },
+                    "isVisibleToUser": true,
+                    "isClickable": false,
+                    "isScrollable": false,
+                    "isCheckable": false,
+                    "isChecked": false,
+                    "isEnabled": true,
+                    "children": [
+                      {
+                        "className": "android.view.View",
+                        "viewIdResourceName": "IgLazyColumn",
+                        "text": null,
+                        "contentDescription": null,
+                        "boundsInScreen": {
+                          "left": 0,
+                          "top": 989,
+                          "right": 1080,
+                          "bottom": 2127
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": false,
+                        "isScrollable": true,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": [
+                          {
+                            "className": "android.view.View",
+                            "viewIdResourceName": null,
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 32,
+                              "top": 989,
+                              "right": 261,
+                              "bottom": 1102
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "ig_text",
+                                "text": "For you",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 64,
+                                  "top": 1027,
+                                  "right": 175,
+                                  "bottom": 1065
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": null,
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 32,
+                                  "top": 990,
+                                  "right": 261,
+                                  "bottom": 1102
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.view.View",
+                            "viewIdResourceName": null,
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 0,
+                              "top": 1102,
+                              "right": 1080,
+                              "bottom": 1423
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.view.View",
+                                "viewIdResourceName": "igds_profile_picture",
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 32,
+                                  "top": 1123,
+                                  "right": 148,
+                                  "bottom": 1239
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.widget.Button",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": "Go to dwnews's profile",
+                                    "boundsInScreen": {
+                                      "left": 27,
+                                      "top": 1118,
+                                      "right": 153,
+                                      "bottom": 1244
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": true,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": "ig_text",
+                                "text": "dwnews Verified",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 172,
+                                  "top": 1079,
+                                  "right": 348,
+                                  "bottom": 1172
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "row_comment_textview_time_ago",
+                                "text": "5d",
+                                "contentDescription": "5d",
+                                "boundsInScreen": {
+                                  "left": 348,
+                                  "top": 1123,
+                                  "right": 386,
+                                  "bottom": 1161
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "ig_text",
+                                "text": "•",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 397,
+                                  "top": 1123,
+                                  "right": 410,
+                                  "bottom": 1161
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "ig_text",
+                                "text": "Author",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 421,
+                                  "top": 1123,
+                                  "right": 523,
+                                  "bottom": 1161
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "row_comment_textview_comment",
+                                "text": "Officials said oil used to regulate temperatures during chemical production was burning at the plant. Authorities said they had received no reports of an explosion.",
+                                "contentDescription": "dwnews said Officials said oil used to regulate temperatures during chemical production was burning at the plant. Authorities said they had received no reports of an explosion.",
+                                "boundsInScreen": {
+                                  "left": 172,
+                                  "top": 1172,
+                                  "right": 933,
+                                  "bottom": 1342
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": "row_comment_textview_reply_button",
+                                "text": "Reply",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 150,
+                                  "top": 1309,
+                                  "right": 276,
+                                  "bottom": 1423
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.view.View",
+                                "viewIdResourceName": "row_comment_like_button",
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 933,
+                                  "top": 1102,
+                                  "right": 1080,
+                                  "bottom": 1246
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.view.View",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": "Like",
+                                    "boundsInScreen": {
+                                      "left": 986,
+                                      "top": 1155,
+                                      "right": 1027,
+                                      "bottom": 1197
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  },
+                                  {
+                                    "className": "android.widget.TextView",
+                                    "viewIdResourceName": "ig_text",
+                                    "text": "7",
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 998,
+                                      "top": 1208,
+                                      "right": 1015,
+                                      "bottom": 1246
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  },
+                                  {
+                                    "className": "android.widget.Button",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 933,
+                                      "top": 1102,
+                                      "right": 1080,
+                                      "bottom": 1246
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.view.View",
+                            "viewIdResourceName": null,
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 0,
+                              "top": 1423,
+                              "right": 1080,
+                              "bottom": 1660
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.view.View",
+                                "viewIdResourceName": "igds_profile_picture",
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 32,
+                                  "top": 1444,
+                                  "right": 148,
+                                  "bottom": 1560
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.widget.Button",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": "View jareddavismusic's story",
+                                    "boundsInScreen": {
+                                      "left": 27,
+                                      "top": 1439,
+                                      "right": 153,
+                                      "bottom": 1565
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": true,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": "ig_text",
+                                "text": "jareddavismusic",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 172,
+                                  "top": 1400,
+                                  "right": 421,
+                                  "bottom": 1473
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "row_comment_textview_time_ago",
+                                "text": "5d",
+                                "contentDescription": "5d",
+                                "boundsInScreen": {
+                                  "left": 421,
+                                  "top": 1444,
+                                  "right": 459,
+                                  "bottom": 1473
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "row_comment_textview_comment",
+                                "text": "good thing we recycle our soda cans or this would be devastating",
+                                "contentDescription": "jareddavismusic said good thing we recycle our soda cans or this would be devastating",
+                                "boundsInScreen": {
+                                  "left": 172,
+                                  "top": 1473,
+                                  "right": 933,
+                                  "bottom": 1599
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": "row_comment_textview_reply_button",
+                                "text": "Reply",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 150,
+                                  "top": 1546,
+                                  "right": 276,
+                                  "bottom": 1660
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.view.View",
+                                "viewIdResourceName": "row_comment_like_button",
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 933,
+                                  "top": 1423,
+                                  "right": 1080,
+                                  "bottom": 1567
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.view.View",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": "Like",
+                                    "boundsInScreen": {
+                                      "left": 986,
+                                      "top": 1476,
+                                      "right": 1027,
+                                      "bottom": 1518
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  },
+                                  {
+                                    "className": "android.widget.TextView",
+                                    "viewIdResourceName": "ig_text",
+                                    "text": "20",
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 988,
+                                      "top": 1529,
+                                      "right": 1025,
+                                      "bottom": 1567
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  },
+                                  {
+                                    "className": "android.widget.Button",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 933,
+                                      "top": 1423,
+                                      "right": 1080,
+                                      "bottom": 1567
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.view.View",
+                            "viewIdResourceName": null,
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 0,
+                              "top": 1660,
+                              "right": 1080,
+                              "bottom": 1819
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.view.View",
+                                "viewIdResourceName": "igds_profile_picture",
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 32,
+                                  "top": 1681,
+                                  "right": 148,
+                                  "bottom": 1797
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.widget.Button",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": "Go to just.enjoying.it's profile",
+                                    "boundsInScreen": {
+                                      "left": 27,
+                                      "top": 1676,
+                                      "right": 153,
+                                      "bottom": 1802
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": true,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": "ig_text",
+                                "text": "just.enjoying.it",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 172,
+                                  "top": 1637,
+                                  "right": 403,
+                                  "bottom": 1689
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "row_comment_textview_time_ago",
+                                "text": "5d",
+                                "contentDescription": "5d",
+                                "boundsInScreen": {
+                                  "left": 403,
+                                  "top": 1681,
+                                  "right": 441,
+                                  "bottom": 1689
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "row_comment_textview_comment",
+                                "text": "Capitalism 👏👏👏👏",
+                                "contentDescription": "just.enjoying.it said Capitalism 👏👏👏👏",
+                                "boundsInScreen": {
+                                  "left": 172,
+                                  "top": 1689,
+                                  "right": 933,
+                                  "bottom": 1815
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": "row_comment_textview_reply_button",
+                                "text": "Reply",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 150,
+                                  "top": 1741,
+                                  "right": 276,
+                                  "bottom": 1819
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.view.View",
+                                "viewIdResourceName": "row_comment_like_button",
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 933,
+                                  "top": 1660,
+                                  "right": 1080,
+                                  "bottom": 1804
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.view.View",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": "Like",
+                                    "boundsInScreen": {
+                                      "left": 986,
+                                      "top": 1713,
+                                      "right": 1027,
+                                      "bottom": 1755
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  },
+                                  {
+                                    "className": "android.widget.TextView",
+                                    "viewIdResourceName": "ig_text",
+                                    "text": "12",
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 991,
+                                      "top": 1766,
+                                      "right": 1022,
+                                      "bottom": 1804
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  },
+                                  {
+                                    "className": "android.widget.Button",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 933,
+                                      "top": 1660,
+                                      "right": 1080,
+                                      "bottom": 1804
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.view.View",
+                            "viewIdResourceName": null,
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 0,
+                              "top": 1819,
+                              "right": 1080,
+                              "bottom": 1909
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.view.View",
+                                "viewIdResourceName": null,
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 123,
+                                  "top": 1812,
+                                  "right": 249,
+                                  "bottom": 1909
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "ig_text",
+                                "text": "View 1 more reply",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 253,
+                                  "top": 1855,
+                                  "right": 510,
+                                  "bottom": 1893
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": null,
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 0,
+                                  "top": 1855,
+                                  "right": 1080,
+                                  "bottom": 1909
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.view.View",
+                            "viewIdResourceName": null,
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 0,
+                              "top": 1909,
+                              "right": 1080,
+                              "bottom": 2104
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.view.View",
+                                "viewIdResourceName": "igds_profile_picture",
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 32,
+                                  "top": 1930,
+                                  "right": 148,
+                                  "bottom": 2046
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.widget.Button",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": "Go to siriuskid's profile",
+                                    "boundsInScreen": {
+                                      "left": 27,
+                                      "top": 1925,
+                                      "right": 153,
+                                      "bottom": 2051
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": true,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": "ig_text",
+                                "text": "siriuskid",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 172,
+                                  "top": 1886,
+                                  "right": 306,
+                                  "bottom": 1938
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "row_comment_textview_time_ago",
+                                "text": "5d",
+                                "contentDescription": "5d",
+                                "boundsInScreen": {
+                                  "left": 306,
+                                  "top": 1930,
+                                  "right": 344,
+                                  "bottom": 1938
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "row_comment_textview_comment",
+                                "text": "*sips drink through paper straw*",
+                                "contentDescription": "siriuskid said *sips drink through paper straw*",
+                                "boundsInScreen": {
+                                  "left": 172,
+                                  "top": 1938,
+                                  "right": 933,
+                                  "bottom": 2064
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": "row_comment_textview_reply_button",
+                                "text": "Reply",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 150,
+                                  "top": 1990,
+                                  "right": 276,
+                                  "bottom": 2104
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.view.View",
+                                "viewIdResourceName": "row_comment_like_button",
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 933,
+                                  "top": 1909,
+                                  "right": 1080,
+                                  "bottom": 2053
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.view.View",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": "Like",
+                                    "boundsInScreen": {
+                                      "left": 986,
+                                      "top": 1962,
+                                      "right": 1027,
+                                      "bottom": 2004
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  },
+                                  {
+                                    "className": "android.widget.TextView",
+                                    "viewIdResourceName": "ig_text",
+                                    "text": "4",
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 997,
+                                      "top": 2015,
+                                      "right": 1016,
+                                      "bottom": 2053
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  },
+                                  {
+                                    "className": "android.widget.Button",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 933,
+                                      "top": 1909,
+                                      "right": 1080,
+                                      "bottom": 2053
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "className": "android.view.View",
+                            "viewIdResourceName": null,
+                            "text": null,
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 0,
+                              "top": 2104,
+                              "right": 1080,
+                              "bottom": 2230
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.view.View",
+                                "viewIdResourceName": "igds_profile_picture",
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 32,
+                                  "top": 2125,
+                                  "right": 148,
+                                  "bottom": 2127
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.widget.Button",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": "Go to george.mwangi.254's profile",
+                                    "boundsInScreen": {
+                                      "left": 27,
+                                      "top": 2120,
+                                      "right": 153,
+                                      "bottom": 2230
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": true,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              },
+                              {
+                                "className": "android.widget.Button",
+                                "viewIdResourceName": "ig_text",
+                                "text": "george.mwangi.254",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 172,
+                                  "top": 2104,
+                                  "right": 477,
+                                  "bottom": 2207
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "row_comment_textview_time_ago",
+                                "text": "5d",
+                                "contentDescription": "5d",
+                                "boundsInScreen": {
+                                  "left": 477,
+                                  "top": 2125,
+                                  "right": 515,
+                                  "bottom": 2127
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.view.View",
+                                "viewIdResourceName": "row_comment_like_button",
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 933,
+                                  "top": 2104,
+                                  "right": 1080,
+                                  "bottom": 2215
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": true,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": [
+                                  {
+                                    "className": "android.view.View",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": "Like",
+                                    "boundsInScreen": {
+                                      "left": 986,
+                                      "top": 2157,
+                                      "right": 1027,
+                                      "bottom": 2199
+                                    },
+                                    "isVisibleToUser": false,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  },
+                                  {
+                                    "className": "android.widget.Button",
+                                    "viewIdResourceName": null,
+                                    "text": null,
+                                    "contentDescription": null,
+                                    "boundsInScreen": {
+                                      "left": 933,
+                                      "top": 2104,
+                                      "right": 1080,
+                                      "bottom": 2127
+                                    },
+                                    "isVisibleToUser": true,
+                                    "isClickable": false,
+                                    "isScrollable": false,
+                                    "isCheckable": false,
+                                    "isChecked": false,
+                                    "isEnabled": true,
+                                    "children": []
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "className": "android.view.View",
+                        "viewIdResourceName": null,
+                        "text": null,
+                        "contentDescription": null,
+                        "boundsInScreen": {
+                          "left": 0,
+                          "top": 2065,
+                          "right": 1080,
+                          "bottom": 2191
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": false,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": []
+                      },
+                      {
+                        "className": "android.widget.Button",
+                        "viewIdResourceName": "item_emoji_❤️",
+                        "text": null,
+                        "contentDescription": "❤️",
+                        "boundsInScreen": {
+                          "left": 5,
+                          "top": 2124,
+                          "right": 131,
+                          "bottom": 2250
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": true,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": []
+                      },
+                      {
+                        "className": "android.widget.Button",
+                        "viewIdResourceName": "item_emoji_🙌",
+                        "text": null,
+                        "contentDescription": "🙌",
+                        "boundsInScreen": {
+                          "left": 140,
+                          "top": 2124,
+                          "right": 266,
+                          "bottom": 2250
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": true,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": []
+                      },
+                      {
+                        "className": "android.widget.Button",
+                        "viewIdResourceName": "item_emoji_🔥",
+                        "text": null,
+                        "contentDescription": "🔥",
+                        "boundsInScreen": {
+                          "left": 275,
+                          "top": 2124,
+                          "right": 401,
+                          "bottom": 2240
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": true,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": []
+                      },
+                      {
+                        "className": "android.widget.Button",
+                        "viewIdResourceName": "item_emoji_👏",
+                        "text": null,
+                        "contentDescription": "👏",
+                        "boundsInScreen": {
+                          "left": 410,
+                          "top": 2124,
+                          "right": 536,
+                          "bottom": 2240
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": true,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": []
+                      },
+                      {
+                        "className": "android.widget.Button",
+                        "viewIdResourceName": "item_emoji_😢",
+                        "text": null,
+                        "contentDescription": "😢",
+                        "boundsInScreen": {
+                          "left": 545,
+                          "top": 2124,
+                          "right": 671,
+                          "bottom": 2240
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": true,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": []
+                      },
+                      {
+                        "className": "android.widget.Button",
+                        "viewIdResourceName": "item_emoji_😍",
+                        "text": null,
+                        "contentDescription": "😍",
+                        "boundsInScreen": {
+                          "left": 680,
+                          "top": 2124,
+                          "right": 806,
+                          "bottom": 2240
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": true,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": []
+                      },
+                      {
+                        "className": "android.widget.Button",
+                        "viewIdResourceName": "item_emoji_😮",
+                        "text": null,
+                        "contentDescription": "😮",
+                        "boundsInScreen": {
+                          "left": 815,
+                          "top": 2124,
+                          "right": 941,
+                          "bottom": 2240
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": true,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": []
+                      },
+                      {
+                        "className": "android.widget.Button",
+                        "viewIdResourceName": "item_emoji_😂",
+                        "text": null,
+                        "contentDescription": "😂",
+                        "boundsInScreen": {
+                          "left": 950,
+                          "top": 2124,
+                          "right": 1076,
+                          "bottom": 2250
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": true,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": []
+                      },
+                      {
+                        "className": "android.view.View",
+                        "viewIdResourceName": null,
+                        "text": null,
+                        "contentDescription": null,
+                        "boundsInScreen": {
+                          "left": 17,
+                          "top": 2240,
+                          "right": 143,
+                          "bottom": 2361
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": false,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": []
+                      },
+                      {
+                        "className": "android.view.View",
+                        "viewIdResourceName": null,
+                        "text": null,
+                        "contentDescription": null,
+                        "boundsInScreen": {
+                          "left": 148,
+                          "top": 2240,
+                          "right": 1043,
+                          "bottom": 2361
+                        },
+                        "isVisibleToUser": true,
+                        "isClickable": false,
+                        "isScrollable": false,
+                        "isCheckable": false,
+                        "isChecked": false,
+                        "isEnabled": true,
+                        "children": [
+                          {
+                            "className": "android.widget.EditText",
+                            "viewIdResourceName": "layout_comment_thread_edittext",
+                            "text": "",
+                            "contentDescription": null,
+                            "boundsInScreen": {
+                              "left": 185,
+                              "top": 2240,
+                              "right": 1006,
+                              "bottom": 2361
+                            },
+                            "isVisibleToUser": true,
+                            "isClickable": true,
+                            "isScrollable": false,
+                            "isCheckable": false,
+                            "isChecked": false,
+                            "isEnabled": true,
+                            "children": [
+                              {
+                                "className": "android.widget.TextView",
+                                "viewIdResourceName": "ig_text",
+                                "text": "Add a comment for dwnews",
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 185,
+                                  "top": 2281,
+                                  "right": 654,
+                                  "bottom": 2325
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              },
+                              {
+                                "className": "android.view.View",
+                                "viewIdResourceName": null,
+                                "text": null,
+                                "contentDescription": null,
+                                "boundsInScreen": {
+                                  "left": 185,
+                                  "top": 2240,
+                                  "right": 445,
+                                  "bottom": 2361
+                                },
+                                "isVisibleToUser": true,
+                                "isClickable": false,
+                                "isScrollable": false,
+                                "isCheckable": false,
+                                "isChecked": false,
+                                "isEnabled": true,
+                                "children": []
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 package com.screen.classifier.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -35,6 +36,7 @@ import com.screen.classifier.domain.Session
 fun SessionListScreen(
     uiState: SessionListUiState,
     onOpenAccessibilitySettings: () -> Unit,
+    onSelectSession: (Long) -> Unit,
     onDeleteSession: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -70,6 +72,7 @@ fun SessionListScreen(
             ) { session ->
                 SessionCard(
                     session = session,
+                    onClick = { onSelectSession(session.id) },
                     onDelete = { onDeleteSession(session.id) },
                 )
             }
@@ -174,14 +177,20 @@ private fun EmptySessionsCard(isAccessibilityEnabled: Boolean) {
 @Composable
 private fun SessionCard(
     session: Session,
+    onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val nowMillis = System.currentTimeMillis()
     val durationText = SessionFormatters.formatDuration(session.durationMillis(nowMillis))
     val startText = SessionFormatters.formatTimestamp(session.startedAtMillis)
     val endText = session.endedAtMillis?.let { SessionFormatters.formatTimestamp(it) } ?: "Ongoing"
+    val unitCountLabel = "${session.contentUnitCount} Content ${if (session.contentUnitCount == 1) "Unit" else "Units"}"
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -225,7 +234,7 @@ private fun SessionCard(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Duration: $durationText",
+                    text = "Duration: $durationText · $unitCountLabel",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                 )

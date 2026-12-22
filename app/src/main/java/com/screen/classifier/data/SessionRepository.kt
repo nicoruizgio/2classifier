@@ -10,10 +10,13 @@ class SessionRepository(
     private val sessionDao: SessionDao,
 ) {
     fun observeSessions(): Flow<List<Session>> =
-        sessionDao.observeAllSessions().map { entities -> entities.map { it.toDomain() } }
+        sessionDao.observeAllSessionsWithCounts().map { rows -> rows.map { it.toDomain() } }
+
+    fun observeSession(sessionId: Long): Flow<Session?> =
+        sessionDao.observeSessionWithCount(sessionId).map { it?.toDomain() }
 
     suspend fun getAllSessions(): List<Session> =
-        sessionDao.getAllSessions().map { it.toDomain() }
+        sessionDao.getAllSessionsWithCounts().map { it.toDomain() }
 
     suspend fun getActiveSession(): Session? =
         sessionDao.getActiveSession()?.toDomain()
@@ -29,6 +32,7 @@ class SessionRepository(
             id = id,
             startedAtMillis = startedAtMillis,
             endedAtMillis = null,
+            contentUnitCount = 0,
         )
     }
 

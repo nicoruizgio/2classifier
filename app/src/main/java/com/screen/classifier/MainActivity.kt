@@ -2,16 +2,19 @@ package com.screen.classifier
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -34,6 +37,8 @@ import com.screen.classifier.ui.InspectorScreen
 import com.screen.classifier.ui.InspectorViewModel
 import com.screen.classifier.ui.ModelSetupScreen
 import com.screen.classifier.ui.ModelSetupViewModel
+import com.screen.classifier.ui.SessionDetailScreen
+import com.screen.classifier.ui.SessionDetailViewModel
 import com.screen.classifier.ui.SessionListScreen
 import com.screen.classifier.ui.SessionListViewModel
 import com.screen.classifier.ui.theme.ClassifierTheme
@@ -56,6 +61,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             ClassifierTheme {
                 var selectedTab by rememberSaveable { mutableStateOf(MainTab.SESSIONS) }
+                var selectedSessionId by rememberSaveable { mutableStateOf<Long?>(null) }
+
+                val showingSessionDetail = selectedTab == MainTab.SESSIONS && selectedSessionId != null
+                BackHandler(enabled = showingSessionDetail) {
+                    selectedSessionId = null
+                }
 
                 val sessionListViewModel: SessionListViewModel = viewModel(
                     factory = SessionListViewModel.Factory(
@@ -105,14 +116,35 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     topBar = {
                         TopAppBar(
-                            title = { Text(selectedTab.title) },
+                            title = {
+                                Text(
+                                    if (showingSessionDetail) {
+                                        "Session #$selectedSessionId"
+                                    } else {
+                                        selectedTab.title
+                                    },
+                                )
+                            },
+                            navigationIcon = {
+                                if (showingSessionDetail) {
+                                    IconButton(onClick = { selectedSessionId = null }) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Back to Sessions",
+                                        )
+                                    }
+                                }
+                            },
                         )
                     },
                     bottomBar = {
                         NavigationBar {
                             NavigationBarItem(
                                 selected = selectedTab == MainTab.SESSIONS,
-                                onClick = { selectedTab = MainTab.SESSIONS },
+                                onClick = {
+                                    selectedTab = MainTab.SESSIONS
+                                    selectedSessionId = null
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = Icons.Default.History,
@@ -154,14 +186,36 @@ class MainActivity : ComponentActivity() {
                 ) { innerPadding ->
                     when (selectedTab) {
                         MainTab.SESSIONS -> {
-                            SessionListScreen(
-                                uiState = sessionListUiState,
-                                onOpenAccessibilitySettings = {
-                                    AccessibilityStatusChecker.openAccessibilitySettings(this)
-                                },
-                                onDeleteSession = sessionListViewModel::deleteSession,
-                                modifier = Modifier.padding(innerPadding),
-                            )
+                            val activeDetailId = selectedSessionId
+                            if (activeDetailId != null) {
+                                val detailViewModel: SessionDetailViewModel = viewModel(
+                                    key = "session_detail_$activeDetailId",
+                                    factory = SessionDetailViewModel.Factory(
+                                        sessionId = activeDetailId,
+                                        sessionRepository = app.sessionRepository,
+                                        contentUnitRepository = app.contentUnitRepository,
+                                    ),
+                                )
+                                val detailUiState by detailViewModel.uiState.collectAsStateWithLifecycle()
+                                SessionDetailScreen(
+                                    uiState = detailUiState,
+                                    onSelectType = detailViewModel::selectType,
+                                    onSearchQueryChanged = detailViewModel::updateSearchQuery,
+                                    modifier = Modifier.padding(innerPadding),
+                                )
+                            } else {
+                                SessionListScreen(
+                                    uiState = sessionListUiState,
+                                    onOpenAccessibilitySettings = {
+                                        AccessibilityStatusChecker.openAccessibilitySettings(this)
+                                    },
+                                    onSelectSession = { sessionId ->
+                                        selectedSessionId = sessionId
+                                    },
+                                    onDeleteSession = sessionListViewModel::deleteSession,
+                                    modifier = Modifier.padding(innerPadding),
+                                )
+                            }
                         }
                         MainTab.MODEL -> {
                             ModelSetupScreen(
