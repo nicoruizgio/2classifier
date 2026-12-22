@@ -36,6 +36,11 @@ class EvaluationDatasetRepository(
     suspend fun getUnits(datasetId: Long): List<EvaluationUnit> =
         dao.getUnitsForDataset(datasetId).map { it.toDomain() }
 
+    fun observeUnits(datasetId: Long): Flow<List<EvaluationUnit>> =
+        dao.observeUnitsForDataset(datasetId).map { list ->
+            list.map { it.toDomain() }
+        }
+
     suspend fun getScores(datasetId: Long): List<EvaluationScore> =
         dao.getScoresForDataset(datasetId).map { it.toDomain() }
 

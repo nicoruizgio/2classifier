@@ -34,6 +34,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.screen.classifier.accessibility.AccessibilityStatusChecker
 import com.screen.classifier.inspector.InspectorDumpSharer
+import com.screen.classifier.ui.EvaluationDatasetDetailScreen
+import com.screen.classifier.ui.EvaluationDatasetDetailViewModel
 import com.screen.classifier.ui.EvaluationDatasetsScreen
 import com.screen.classifier.ui.EvaluationDatasetsViewModel
 import com.screen.classifier.ui.InspectorScreen
@@ -66,10 +68,15 @@ class MainActivity : ComponentActivity() {
             ClassifierTheme {
                 var selectedTab by rememberSaveable { mutableStateOf(MainTab.SESSIONS) }
                 var selectedSessionId by rememberSaveable { mutableStateOf<Long?>(null) }
+                var selectedDatasetId by rememberSaveable { mutableStateOf<Long?>(null) }
 
                 val showingSessionDetail = selectedTab == MainTab.SESSIONS && selectedSessionId != null
+                val showingDatasetDetail = selectedTab == MainTab.EVALUATION && selectedDatasetId != null
                 BackHandler(enabled = showingSessionDetail) {
                     selectedSessionId = null
+                }
+                BackHandler(enabled = showingDatasetDetail) {
+                    selectedDatasetId = null
                 }
 
                 val sessionListViewModel: SessionListViewModel = viewModel(
@@ -133,20 +140,30 @@ class MainActivity : ComponentActivity() {
                         TopAppBar(
                             title = {
                                 Text(
-                                    if (showingSessionDetail) {
-                                        "Session #$selectedSessionId"
-                                    } else {
-                                        selectedTab.title
+                                    when {
+                                        showingSessionDetail -> "Session #$selectedSessionId"
+                                        showingDatasetDetail -> "Evaluation Metrics"
+                                        else -> selectedTab.title
                                     },
                                 )
                             },
                             navigationIcon = {
-                                if (showingSessionDetail) {
-                                    IconButton(onClick = { selectedSessionId = null }) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                            contentDescription = "Back to Sessions",
-                                        )
+                                when {
+                                    showingSessionDetail -> {
+                                        IconButton(onClick = { selectedSessionId = null }) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                contentDescription = "Back to Sessions",
+                                            )
+                                        }
+                                    }
+                                    showingDatasetDetail -> {
+                                        IconButton(onClick = { selectedDatasetId = null }) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                contentDescription = "Back to Evaluation Datasets",
+                                            )
+                                        }
                                     }
                                 }
                             },
@@ -172,6 +189,7 @@ class MainActivity : ComponentActivity() {
                                 selected = selectedTab == MainTab.EVALUATION,
                                 onClick = {
                                     selectedTab = MainTab.EVALUATION
+                                    selectedDatasetId = null
                                     evaluationDatasetsViewModel.refreshModelStatus()
                                 },
                                 icon = {
@@ -271,21 +289,64 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         MainTab.EVALUATION -> {
-                            EvaluationDatasetsScreen(
-                                uiState = evaluationUiState,
-                                onPickCsvFile = { uri ->
-                                    evaluationDatasetsViewModel.onCsvFileSelected(this, uri)
-                                },
-                                onUpdatePendingName = evaluationDatasetsViewModel::updatePendingDatasetName,
-                                onUpdatePendingTemplate = evaluationDatasetsViewModel::updatePendingHypothesisTemplate,
-                                onConfirmImport = evaluationDatasetsViewModel::confirmImport,
-                                onDismissPendingImport = evaluationDatasetsViewModel::dismissPendingImport,
-                                onRunClassification = evaluationDatasetsViewModel::runClassification,
-                                onCancelClassification = evaluationDatasetsViewModel::cancelClassification,
-                                onDeleteDataset = evaluationDatasetsViewModel::deleteDataset,
-                                onDismissMessages = evaluationDatasetsViewModel::dismissMessages,
-                                modifier = Modifier.padding(innerPadding),
-                            )
+                            val activeDatasetId = selectedDatasetId
+                            if (activeDatasetId != null) {
+                                val detailViewModel: EvaluationDatasetDetailViewModel = viewModel(
+                                    key = "evaluation_detail_$activeDatasetId",
+                                    factory = EvaluationDatasetDetailViewModel.Factory(
+                                        datasetId = activeDatasetId,
+                                        repository = app.evaluationDatasetRepository,
+                                        workScheduler = app.evaluationWorkScheduler,
+                                        classifierManager = app.classifierManager,
+                                        csvExporter = app.evaluationCsvExporter,
+                                    ),
+                                )
+                                val detailUiState by detailViewModel.uiState.collectAsStateWithLifecycle()
+                                EvaluationDatasetDetailScreen(
+                                    uiState = detailUiState,
+                                    onThresholdChanged = detailViewModel::updateConfidenceThreshold,
+                                    onOpenErrorDrillDown = detailViewModel::openErrorDrillDown,
+                                    onCloseErrorDrillDown = detailViewModel::closeErrorDrillDown,
+                                    onDrillDownOutcomeChanged = detailViewModel::updateDrillDownOutcome,
+                                    onDrillDownLabelChanged = detailViewModel::updateDrillDownLabel,
+                                    onDrillDownSearchQueryChanged = detailViewModel::updateDrillDownSearchQuery,
+                                    onRunClassification = detailViewModel::runClassification,
+                                    onCancelClassification = detailViewModel::cancelClassification,
+                                    onExportPredictionsToUri = { uri ->
+                                        detailViewModel.exportPredictionsToUri(this, uri)
+                                    },
+                                    onSharePredictionsCsv = {
+                                        detailViewModel.sharePredictionsCsv(this)
+                                    },
+                                    onExportSummaryMetricsToUri = { uri ->
+                                        detailViewModel.exportSummaryMetricsToUri(this, uri)
+                                    },
+                                    onShareSummaryMetricsCsv = {
+                                        detailViewModel.shareSummaryMetricsCsv(this)
+                                    },
+                                    onDismissFeedback = detailViewModel::dismissFeedback,
+                                    modifier = Modifier.padding(innerPadding),
+                                )
+                            } else {
+                                EvaluationDatasetsScreen(
+                                    uiState = evaluationUiState,
+                                    onPickCsvFile = { uri ->
+                                        evaluationDatasetsViewModel.onCsvFileSelected(this, uri)
+                                    },
+                                    onUpdatePendingName = evaluationDatasetsViewModel::updatePendingDatasetName,
+                                    onUpdatePendingTemplate = evaluationDatasetsViewModel::updatePendingHypothesisTemplate,
+                                    onConfirmImport = evaluationDatasetsViewModel::confirmImport,
+                                    onDismissPendingImport = evaluationDatasetsViewModel::dismissPendingImport,
+                                    onSelectDataset = { datasetId ->
+                                        selectedDatasetId = datasetId
+                                    },
+                                    onRunClassification = evaluationDatasetsViewModel::runClassification,
+                                    onCancelClassification = evaluationDatasetsViewModel::cancelClassification,
+                                    onDeleteDataset = evaluationDatasetsViewModel::deleteDataset,
+                                    onDismissMessages = evaluationDatasetsViewModel::dismissMessages,
+                                    modifier = Modifier.padding(innerPadding),
+                                )
+                            }
                         }
                         MainTab.MODEL -> {
                             ModelSetupScreen(

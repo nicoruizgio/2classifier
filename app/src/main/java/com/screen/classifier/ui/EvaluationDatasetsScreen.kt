@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
@@ -62,6 +63,7 @@ fun EvaluationDatasetsScreen(
     onUpdatePendingTemplate: (String) -> Unit,
     onConfirmImport: () -> Unit,
     onDismissPendingImport: () -> Unit,
+    onSelectDataset: (Long) -> Unit,
     onRunClassification: (Long) -> Unit,
     onCancelClassification: (Long) -> Unit,
     onDeleteDataset: (Long) -> Unit,
@@ -223,6 +225,7 @@ fun EvaluationDatasetsScreen(
                 EvaluationDatasetCard(
                     dataset = dataset,
                     isModelConfigured = uiState.isModelConfigured,
+                    onOpen = { onSelectDataset(dataset.id) },
                     onRun = { onRunClassification(dataset.id) },
                     onCancel = { onCancelClassification(dataset.id) },
                     onDelete = { datasetToDelete = dataset },
@@ -320,6 +323,7 @@ private fun ImportEvaluationDatasetCard(
 private fun EvaluationDatasetCard(
     dataset: EvaluationDataset,
     isModelConfigured: Boolean,
+    onOpen: () -> Unit,
     onRun: () -> Unit,
     onCancel: () -> Unit,
     onDelete: () -> Unit,
@@ -327,7 +331,10 @@ private fun EvaluationDatasetCard(
     val importedText = SessionFormatters.formatTimestamp(dataset.importedAtMillis)
     val unitLabel = "${dataset.unitCount} ${if (dataset.unitCount == 1) "unit" else "units"}"
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -444,6 +451,19 @@ private fun EvaluationDatasetCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (dataset.classificationStatus == EvaluationClassificationStatus.COMPLETED ||
+                    dataset.classifiedUnitCount > 0
+                ) {
+                    Button(onClick = onOpen) {
+                        Icon(
+                            imageVector = Icons.Default.Assessment,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("View Metrics")
+                    }
+                }
                 if (dataset.classificationStatus.isInProgress) {
                     OutlinedButton(onClick = onCancel) {
                         Icon(
@@ -458,17 +478,32 @@ private fun EvaluationDatasetCard(
                     val isRerun = dataset.classificationStatus == EvaluationClassificationStatus.COMPLETED ||
                         dataset.classificationStatus == EvaluationClassificationStatus.FAILED ||
                         dataset.classificationStatus == EvaluationClassificationStatus.CANCELLED
-                    Button(
-                        onClick = onRun,
-                        enabled = isModelConfigured,
-                    ) {
-                        Icon(
-                            imageVector = if (isRerun) Icons.Default.Refresh else Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isRerun) "Re-run Classifier" else "Run Classifier")
+                    if (isRerun) {
+                        OutlinedButton(
+                            onClick = onRun,
+                            enabled = isModelConfigured,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Re-run")
+                        }
+                    } else {
+                        Button(
+                            onClick = onRun,
+                            enabled = isModelConfigured,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Run Classifier")
+                        }
                     }
                 }
             }

@@ -69,6 +69,15 @@ interface EvaluationDatasetDao {
 
     @Query(
         """
+        SELECT * FROM evaluation_units
+        WHERE dataset_id = :datasetId
+        ORDER BY row_index ASC, id ASC
+        """,
+    )
+    fun observeUnitsForDataset(datasetId: Long): Flow<List<EvaluationUnitEntity>>
+
+    @Query(
+        """
         SELECT * FROM evaluation_scores
         WHERE dataset_id = :datasetId
         ORDER BY unit_id ASC, label ASC
