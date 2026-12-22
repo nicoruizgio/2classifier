@@ -4,7 +4,13 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,7 +26,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -30,6 +38,8 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -56,14 +66,21 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.screen.classifier.domain.ConfusionOutcome
 import com.screen.classifier.domain.ContentType
@@ -147,6 +164,43 @@ fun EvaluationDatasetDetailScreen(
         return
     }
 
+    val labelListState = rememberLazyListState()
+    val metricsListState = rememberLazyListState()
+    val collapseThresholdPx = with(LocalDensity.current) { 48.dp.toPx() }
+    val headerScrollState = remember(dataset.id, collapseThresholdPx) {
+        CollapsibleHeaderScrollState(collapseThresholdPx = collapseThresholdPx)
+    }
+
+    val activeListState = when (uiState.selectedTab) {
+        EvaluationDetailTab.LABEL -> labelListState
+        EvaluationDetailTab.METRICS -> metricsListState
+    }
+
+    LaunchedEffect(dataset.id, uiState.selectedTab) {
+        headerScrollState.syncToScrollPosition(
+            firstVisibleItemIndex = activeListState.firstVisibleItemIndex,
+            firstVisibleItemScrollOffset = activeListState.firstVisibleItemScrollOffset,
+        )
+    }
+
+    val nestedScrollConnection = remember(headerScrollState, activeListState) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                headerScrollState.onPostScroll(
+                    consumedY = consumed.y,
+                    availableY = available.y,
+                    firstVisibleItemIndex = activeListState.firstVisibleItemIndex,
+                    firstVisibleItemScrollOffset = activeListState.firstVisibleItemScrollOffset,
+                )
+                return Offset.Zero
+            }
+        }
+    }
+
     if (activeDrillDown != null) {
         ErrorDrillDownView(
             sourceName = dataset.name,
@@ -166,13 +220,19 @@ fun EvaluationDatasetDetailScreen(
         return
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(nestedScrollConnection),
+    ) {
         CompactEvaluationHeader(
             dataset = dataset,
             labeledCount = uiState.labeledUnitCount,
             scoredCount = uiState.scoredUnitCount,
             totalCount = uiState.allLabelableUnits.size,
             isModelConfigured = uiState.isModelConfigured,
+            collapsed = headerScrollState.isCollapsed,
+            onToggleCollapsed = { headerScrollState.toggleCollapsed() },
             onEditCandidateLabels = onOpenEditCandidateLabelsDialog,
             onEditSessions = onOpenEditSessionsDialog,
             onRunClassification = onRunClassification,
@@ -200,6 +260,7 @@ fun EvaluationDatasetDetailScreen(
                 EvaluationLabelTabContent(
                     uiState = uiState,
                     dataset = dataset,
+                    listState = labelListState,
                     onSelectLabelFilter = onSelectLabelFilter,
                     onLabelSearchQueryChanged = onLabelSearchQueryChanged,
                     onToggleShowPredictions = onToggleShowPredictionsOnLabelTab,
@@ -215,6 +276,7 @@ fun EvaluationDatasetDetailScreen(
                 EvaluationMetricsTabContent(
                     uiState = uiState,
                     dataset = dataset,
+                    listState = metricsListState,
                     onThresholdChanged = onThresholdChanged,
                     onOpenErrorDrillDown = onOpenErrorDrillDown,
                     onSavePredictionsCsv = {
@@ -356,6 +418,54 @@ fun EvaluationDatasetDetailScreen(
     }
 }
 
+internal class CollapsibleHeaderScrollState(
+    private val collapseThresholdPx: Float,
+    initialCollapsed: Boolean = false,
+) {
+    var isCollapsed by mutableStateOf(initialCollapsed)
+        private set
+
+    private var downwardScrollSinceExpandPx = 0f
+
+    fun toggleCollapsed() {
+        isCollapsed = !isCollapsed
+        downwardScrollSinceExpandPx = 0f
+    }
+
+    fun syncToScrollPosition(
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+    ) {
+        downwardScrollSinceExpandPx = 0f
+        isCollapsed = firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > collapseThresholdPx
+    }
+
+    fun onPostScroll(
+        consumedY: Float,
+        availableY: Float,
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+    ) {
+        if (consumedY < 0f) {
+            if (!isCollapsed) {
+                downwardScrollSinceExpandPx += -consumedY
+                val pastTopThreshold = firstVisibleItemIndex > 0 ||
+                    firstVisibleItemScrollOffset >= collapseThresholdPx
+                if (downwardScrollSinceExpandPx >= collapseThresholdPx && pastTopThreshold) {
+                    isCollapsed = true
+                    downwardScrollSinceExpandPx = 0f
+                }
+            }
+        } else if (consumedY > 0f || availableY > 0f) {
+            downwardScrollSinceExpandPx = 0f
+            val isAtTop = firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset == 0
+            if (isCollapsed && isAtTop) {
+                isCollapsed = false
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CompactEvaluationHeader(
@@ -364,6 +474,8 @@ private fun CompactEvaluationHeader(
     scoredCount: Int,
     totalCount: Int,
     isModelConfigured: Boolean,
+    collapsed: Boolean,
+    onToggleCollapsed: () -> Unit,
     onEditCandidateLabels: () -> Unit,
     onEditSessions: () -> Unit,
     onRunClassification: () -> Unit,
@@ -373,143 +485,196 @@ private fun CompactEvaluationHeader(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleCollapsed)
+                    .padding(
+                        horizontal = 16.dp,
+                        vertical = if (collapsed) 8.dp else 10.dp,
+                    ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = dataset.name,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = if (collapsed) {
+                        MaterialTheme.typography.titleSmall
+                    } else {
+                        MaterialTheme.typography.titleMedium
+                    },
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                DatasetSourceBadge(dataset = dataset)
+                if (collapsed) {
+                    Text(
+                        text = "Labeled $labeledCount/$totalCount",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                } else {
+                    DatasetSourceBadge(dataset = dataset)
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (collapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                    contentDescription = if (collapsed) "Expand dataset header" else "Collapse dataset header",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
 
-            Text(
-                text = "Labeled: $labeledCount / $totalCount · Scored: $scoredCount / $totalCount",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            AnimatedVisibility(
+                visible = !collapsed,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
             ) {
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    dataset.candidateLabels.forEach { label ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            shape = MaterialTheme.shapes.small,
+                    Text(
+                        text = "Labeled: $labeledCount / $totalCount · Scored: $scoredCount / $totalCount",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            dataset.candidateLabels.forEach { label ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    shape = MaterialTheme.shapes.small,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                        }
+                        TextButton(
+                            onClick = onEditCandidateLabels,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Labels", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    if (dataset.classificationStatus.isInProgress) {
+                        val progressText = if (dataset.classificationStatus == EvaluationClassificationStatus.QUEUED) {
+                            "Queued for on-device classification..."
+                        } else {
+                            "Classifying ${dataset.classifiedUnitCount} / $totalCount units..."
+                        }
+                        Text(
+                            text = progressText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        if (dataset.classificationStatus == EvaluationClassificationStatus.QUEUED) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { dataset.progressFraction },
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
-                }
-                TextButton(
-                    onClick = onEditCandidateLabels,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Labels", style = MaterialTheme.typography.labelSmall)
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (dataset.classificationStatus.isInProgress) {
+                            OutlinedButton(
+                                onClick = onCancelClassification,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Cancel,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Cancel", style = MaterialTheme.typography.labelMedium)
+                            }
+                        } else {
+                            val isRerun = dataset.classificationStatus == EvaluationClassificationStatus.COMPLETED ||
+                                dataset.classificationStatus == EvaluationClassificationStatus.FAILED ||
+                                dataset.classificationStatus == EvaluationClassificationStatus.CANCELLED
+                            OutlinedButton(
+                                onClick = onRunClassification,
+                                enabled = isModelConfigured && totalCount > 0,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isRerun) Icons.Default.Refresh else Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isRerun) "Re-run Classifier" else "Run Classifier",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                        if (dataset.isSessionBacked) {
+                            OutlinedButton(
+                                onClick = onEditSessions,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Edit Sessions", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
                 }
             }
 
-            if (dataset.classificationStatus.isInProgress) {
-                val progressText = if (dataset.classificationStatus == EvaluationClassificationStatus.QUEUED) {
-                    "Queued for on-device classification..."
-                } else {
-                    "Classifying ${dataset.classifiedUnitCount} / $totalCount units..."
-                }
-                Text(
-                    text = progressText,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                )
+            if (collapsed && dataset.classificationStatus.isInProgress) {
                 if (dataset.classificationStatus == EvaluationClassificationStatus.QUEUED) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp),
+                    )
                 } else {
                     LinearProgressIndicator(
                         progress = { dataset.progressFraction },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp),
                     )
-                }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (dataset.classificationStatus.isInProgress) {
-                    OutlinedButton(
-                        onClick = onCancelClassification,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Cancel,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Cancel", style = MaterialTheme.typography.labelMedium)
-                    }
-                } else {
-                    val isRerun = dataset.classificationStatus == EvaluationClassificationStatus.COMPLETED ||
-                        dataset.classificationStatus == EvaluationClassificationStatus.FAILED ||
-                        dataset.classificationStatus == EvaluationClassificationStatus.CANCELLED
-                    OutlinedButton(
-                        onClick = onRunClassification,
-                        enabled = isModelConfigured && totalCount > 0,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (isRerun) Icons.Default.Refresh else Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isRerun) "Re-run Classifier" else "Run Classifier",
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                }
-                if (dataset.isSessionBacked) {
-                    OutlinedButton(
-                        onClick = onEditSessions,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Edit Sessions", style = MaterialTheme.typography.labelMedium)
-                    }
                 }
             }
         }
@@ -520,6 +685,7 @@ private fun CompactEvaluationHeader(
 private fun EvaluationLabelTabContent(
     uiState: EvaluationDatasetDetailUiState,
     dataset: EvaluationDataset,
+    listState: LazyListState,
     onSelectLabelFilter: (LabelFilter) -> Unit,
     onLabelSearchQueryChanged: (String) -> Unit,
     onToggleShowPredictions: (Boolean) -> Unit,
@@ -535,6 +701,7 @@ private fun EvaluationLabelTabContent(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1011,6 +1178,7 @@ private fun EditEvaluationUnitGroundTruthDialog(
 private fun EvaluationMetricsTabContent(
     uiState: EvaluationDatasetDetailUiState,
     dataset: EvaluationDataset,
+    listState: LazyListState,
     onThresholdChanged: (Float) -> Unit,
     onOpenErrorDrillDown: (ConfusionOutcome, String?) -> Unit,
     onSavePredictionsCsv: () -> Unit,
@@ -1021,6 +1189,7 @@ private fun EvaluationMetricsTabContent(
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
