@@ -19,8 +19,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ContentUnitGroundTruthEntity::class,
         EvaluationDatasetSessionEntity::class,
         EvaluationContentUnitScoreEntity::class,
+        ClassificationPromptEntity::class,
+        ClassificationPromptClassEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -34,6 +36,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun sessionClassificationDao(): SessionClassificationDao
 
     abstract fun contentUnitGroundTruthDao(): ContentUnitGroundTruthDao
+
+    abstract fun classificationPromptDao(): ClassificationPromptDao
 
     companion object {
         private const val DATABASE_NAME = "instagram_classifier.db"
@@ -248,6 +252,41 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `classification_prompts` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `instructions` TEXT NOT NULL,
+                        `negative_class_label` TEXT,
+                        `created_at_millis` INTEGER NOT NULL,
+                        `updated_at_millis` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `classification_prompt_classes` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `prompt_id` INTEGER NOT NULL,
+                        `sort_order` INTEGER NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `code` TEXT NOT NULL,
+                        FOREIGN KEY(`prompt_id`) REFERENCES `classification_prompts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_classification_prompt_classes_prompt_id` ON `classification_prompt_classes` (`prompt_id`)",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_classification_prompt_classes_prompt_id_sort_order` ON `classification_prompt_classes` (`prompt_id`, `sort_order`)",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -261,6 +300,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
+                    MIGRATION_7_8,
                 )
                 .build()
         }
