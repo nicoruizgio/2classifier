@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -82,10 +84,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.screen.classifier.domain.ClassifierBackendType
 import com.screen.classifier.domain.ConfusionOutcome
 import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.EvaluationDataset
+import com.screen.classifier.domain.EvaluationRun
 import com.screen.classifier.domain.EvaluationSummaryMetrics
 import com.screen.classifier.domain.EvaluationUnitOutcome
 import com.screen.classifier.domain.LabelEvaluationMetrics
@@ -114,13 +118,20 @@ fun EvaluationDatasetDetailScreen(
     onToggleEditSessionSelection: (Long) -> Unit,
     onToggleEditSelectAllSessions: () -> Unit,
     onConfirmEditSessions: () -> Unit,
+    onSelectBackend: (ClassifierBackendType) -> Unit,
+    onSelectPrompt: (Long?) -> Unit,
+    onSelectRun: (Long) -> Unit,
+    onDeleteRun: (Long) -> Unit,
     onOpenErrorDrillDown: (ConfusionOutcome, String?) -> Unit,
+    onOpenInvalidOutputsDrillDown: () -> Unit,
     onCloseErrorDrillDown: () -> Unit,
     onDrillDownOutcomeChanged: (ConfusionOutcome) -> Unit,
+    onDrillDownShowInvalidChanged: (Boolean) -> Unit,
     onDrillDownLabelChanged: (String?) -> Unit,
     onDrillDownSearchQueryChanged: (String) -> Unit,
     onRunClassification: () -> Unit,
     onCancelClassification: () -> Unit,
+    onOpenModelSetup: (ModelSubTab) -> Unit,
     onExportPredictionsToUri: (Uri) -> Unit,
     onSharePredictionsCsv: () -> Unit,
     onExportSummaryMetricsToUri: (Uri) -> Unit,
@@ -134,6 +145,8 @@ fun EvaluationDatasetDetailScreen(
     }
 
     var editingUnit by remember { mutableStateOf<EvaluationLabelableUnit?>(null) }
+    var showRunClassifierDialog by remember { mutableStateOf(false) }
+    var runPendingDeletion by remember { mutableStateOf<EvaluationRun?>(null) }
 
     val createPredictionsCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv"),
@@ -205,14 +218,17 @@ fun EvaluationDatasetDetailScreen(
         ErrorDrillDownView(
             sourceName = dataset.name,
             drillDown = activeDrillDown,
+            isDiscreteRun = uiState.isSelectedRunDiscrete,
             threshold = uiState.confidenceThreshold,
             availableLabels = uiState.summary?.perLabel?.map { it.label } ?: dataset.candidateLabels,
             filteredUnits = uiState.drillDownUnits,
             fpCount = uiState.drillDownFpCount,
             fnCount = uiState.drillDownFnCount,
+            invalidCount = uiState.drillDownInvalidCount,
             onClose = onCloseErrorDrillDown,
             onThresholdChanged = onThresholdChanged,
             onOutcomeChanged = onDrillDownOutcomeChanged,
+            onShowInvalidChanged = onDrillDownShowInvalidChanged,
             onLabelChanged = onDrillDownLabelChanged,
             onSearchQueryChanged = onDrillDownSearchQueryChanged,
             modifier = modifier,
@@ -230,12 +246,11 @@ fun EvaluationDatasetDetailScreen(
             labeledCount = uiState.labeledUnitCount,
             scoredCount = uiState.scoredUnitCount,
             totalCount = uiState.allLabelableUnits.size,
-            isModelConfigured = uiState.isModelConfigured,
             collapsed = headerScrollState.isCollapsed,
             onToggleCollapsed = { headerScrollState.toggleCollapsed() },
             onEditCandidateLabels = onOpenEditCandidateLabelsDialog,
             onEditSessions = onOpenEditSessionsDialog,
-            onRunClassification = onRunClassification,
+            onRunClassification = { showRunClassifierDialog = true },
             onCancelClassification = onCancelClassification,
         )
 
@@ -277,8 +292,11 @@ fun EvaluationDatasetDetailScreen(
                     uiState = uiState,
                     dataset = dataset,
                     listState = metricsListState,
+                    onSelectRun = onSelectRun,
+                    onRequestDeleteRun = { run -> runPendingDeletion = run },
                     onThresholdChanged = onThresholdChanged,
                     onOpenErrorDrillDown = onOpenErrorDrillDown,
+                    onOpenInvalidOutputsDrillDown = onOpenInvalidOutputsDrillDown,
                     onSavePredictionsCsv = {
                         createPredictionsCsvLauncher.launch(
                             EvaluationCsvExporter.defaultPredictionsFileName(dataset.id),
@@ -296,6 +314,52 @@ fun EvaluationDatasetDetailScreen(
                 )
             }
         }
+    }
+
+    if (showRunClassifierDialog) {
+        RunEvaluationClassifierDialog(
+            datasetName = dataset.name,
+            candidateLabels = dataset.candidateLabels,
+            selectedBackend = uiState.selectedBackend,
+            isOnnxConfigured = uiState.isModelConfigured,
+            isLocalLlmConfigured = uiState.isLocalLlmConfigured,
+            localLlmModelName = uiState.localLlmModelName,
+            availablePrompts = uiState.availablePrompts,
+            selectedPromptId = uiState.selectedPromptId,
+            onSelectBackend = onSelectBackend,
+            onSelectPrompt = { promptId -> onSelectPrompt(promptId) },
+            onOpenModelSetup = onOpenModelSetup,
+            onConfirmRun = onRunClassification,
+            onDismiss = { showRunClassifierDialog = false },
+        )
+    }
+
+    val runToDelete = runPendingDeletion
+    if (runToDelete != null) {
+        AlertDialog(
+            onDismissRequest = { runPendingDeletion = null },
+            title = { Text("Delete Evaluation Run?") },
+            text = {
+                Text(
+                    "Delete this ${if (runToDelete.isLlm) "Local LLM" else "ONNX"} Evaluation Run (${runToDelete.modelName}) and its stored predictions? Ground-truth labels will be preserved.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        runPendingDeletion = null
+                        onDeleteRun(runToDelete.id)
+                    },
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { runPendingDeletion = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     val unitToEdit = editingUnit
@@ -473,7 +537,6 @@ private fun CompactEvaluationHeader(
     labeledCount: Int,
     scoredCount: Int,
     totalCount: Int,
-    isModelConfigured: Boolean,
     collapsed: Boolean,
     onToggleCollapsed: () -> Unit,
     onEditCandidateLabels: () -> Unit,
@@ -628,7 +691,7 @@ private fun CompactEvaluationHeader(
                                 dataset.classificationStatus == EvaluationClassificationStatus.CANCELLED
                             OutlinedButton(
                                 onClick = onRunClassification,
-                                enabled = isModelConfigured && totalCount > 0,
+                                enabled = totalCount > 0,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             ) {
                                 Icon(
@@ -696,7 +759,7 @@ private fun EvaluationLabelTabContent(
     onDismissFeedback: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val taggingLabels = remember(dataset.candidateLabels) {
+    val taggingLabels = uiState.taggingLabels.ifEmpty {
         dataset.candidateLabels.ifEmpty { SessionClassificationDefaults.DEFAULT_CANDIDATE_LABELS }
     }
 
@@ -988,41 +1051,51 @@ private fun EvaluationLabelableUnitCard(
 
             if (showPredictions && unit.isScored) {
                 Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    unit.scoresByLabel.entries
-                        .sortedByDescending { it.value }
-                        .forEach { (label, probability) ->
-                            val isPositive = probability >= threshold
-                            Surface(
-                                color = if (isPositive) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                contentColor = if (isPositive) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                shape = MaterialTheme.shapes.small,
-                            ) {
-                                Text(
-                                    text = String.format(
-                                        Locale.US,
-                                        "%s: %.2f",
-                                        label,
-                                        probability,
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = if (isPositive) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                )
+                val llmPrediction = unit.llmPrediction
+                if (llmPrediction != null) {
+                    LlmPredictionDetailBlock(
+                        predictedLabel = llmPrediction.predictedLabel,
+                        predictedCode = llmPrediction.predictedCode,
+                        parseStatus = llmPrediction.parseStatus,
+                        rawOutput = llmPrediction.rawOutput,
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        unit.scoresByLabel.entries
+                            .sortedByDescending { it.value }
+                            .forEach { (label, probability) ->
+                                val isPositive = probability >= threshold
+                                Surface(
+                                    color = if (isPositive) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    contentColor = if (isPositive) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    shape = MaterialTheme.shapes.small,
+                                ) {
+                                    Text(
+                                        text = String.format(
+                                            Locale.US,
+                                            "%s: %.2f",
+                                            label,
+                                            probability,
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = if (isPositive) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
                             }
-                        }
+                    }
                 }
             }
 
@@ -1038,7 +1111,7 @@ private fun EvaluationLabelableUnitCard(
                 Text(
                     text = when {
                         !unit.isLabeled -> "Ground Truth: Unlabeled"
-                        unit.groundTruthLabels.isEmpty() -> "Ground Truth: Negative"
+                        unit.groundTruthLabels.isEmpty() -> "Ground Truth: None / Negative"
                         else -> "Ground Truth: ${unit.groundTruthLabels.joinToString(", ")}"
                     },
                     style = MaterialTheme.typography.labelSmall,
@@ -1103,7 +1176,7 @@ private fun EvaluationLabelableUnitCard(
                     FilterChip(
                         selected = isMarkedNegative,
                         onClick = { onSetGroundTruthLabels(emptyList()) },
-                        label = { Text("None") },
+                        label = { Text("None / Negative") },
                     )
                 }
             }
@@ -1179,8 +1252,11 @@ private fun EvaluationMetricsTabContent(
     uiState: EvaluationDatasetDetailUiState,
     dataset: EvaluationDataset,
     listState: LazyListState,
+    onSelectRun: (Long) -> Unit,
+    onRequestDeleteRun: (EvaluationRun) -> Unit,
     onThresholdChanged: (Float) -> Unit,
     onOpenErrorDrillDown: (ConfusionOutcome, String?) -> Unit,
+    onOpenInvalidOutputsDrillDown: () -> Unit,
     onSavePredictionsCsv: () -> Unit,
     onSharePredictionsCsv: () -> Unit,
     onSaveSummaryCsv: () -> Unit,
@@ -1224,6 +1300,17 @@ private fun EvaluationMetricsTabContent(
             }
         }
 
+        if (uiState.runs.isNotEmpty()) {
+            item(key = "evaluation_run_switcher") {
+                EvaluationRunSwitcherCard(
+                    runs = uiState.runs,
+                    selectedRun = uiState.selectedRun,
+                    onSelectRun = onSelectRun,
+                    onRequestDeleteRun = onRequestDeleteRun,
+                )
+            }
+        }
+
         if (!uiState.hasScores) {
             item(key = "not_classified_card") {
                 Card(
@@ -1251,13 +1338,24 @@ private fun EvaluationMetricsTabContent(
         } else {
             val summary = uiState.summary!!
 
-            item(key = "threshold_slider_card") {
-                EvaluationThresholdCard(
-                    threshold = uiState.confidenceThreshold,
-                    evaluatedUnitCount = summary.evaluatedUnitCount,
-                    totalUnitCount = dataset.unitCount,
-                    onThresholdChanged = onThresholdChanged,
-                )
+            if (summary.isDiscrete) {
+                item(key = "discrete_llm_summary_card") {
+                    DiscreteLlmSummaryCard(
+                        selectedRun = uiState.selectedRun,
+                        summary = summary,
+                        totalUnitCount = dataset.unitCount,
+                        onInspectInvalidOutputs = onOpenInvalidOutputsDrillDown,
+                    )
+                }
+            } else {
+                item(key = "threshold_slider_card") {
+                    EvaluationThresholdCard(
+                        threshold = uiState.confidenceThreshold,
+                        evaluatedUnitCount = summary.evaluatedUnitCount,
+                        totalUnitCount = dataset.unitCount,
+                        onThresholdChanged = onThresholdChanged,
+                    )
+                }
             }
 
             if (summary.perLabel.size > 1) {
@@ -1301,11 +1399,192 @@ private fun EvaluationMetricsTabContent(
             item(key = "export_card") {
                 EvaluationExportCard(
                     isExporting = uiState.isExporting,
+                    isDiscreteRun = summary.isDiscrete,
                     threshold = uiState.confidenceThreshold,
                     onSavePredictionsCsv = onSavePredictionsCsv,
                     onSharePredictionsCsv = onSharePredictionsCsv,
                     onSaveSummaryCsv = onSaveSummaryCsv,
                     onShareSummaryCsv = onShareSummaryCsv,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EvaluationRunSwitcherCard(
+    runs: List<EvaluationRun>,
+    selectedRun: EvaluationRun?,
+    onSelectRun: (Long) -> Unit,
+    onRequestDeleteRun: (EvaluationRun) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Evaluation Runs (${runs.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (selectedRun != null) {
+                    IconButton(
+                        onClick = { onRequestDeleteRun(selectedRun) },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete selected Evaluation Run",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                runs.forEachIndexed { index, run ->
+                    val isSelected = run.id == selectedRun?.id
+                    val backendTag = if (run.isLlm) "LLM" else "ONNX"
+                    val summaryLabel = if (run.isLlm) {
+                        run.promptName?.takeIf { it.isNotBlank() } ?: run.modelName
+                    } else {
+                        run.modelName
+                    }
+                    val runLabel = "#${runs.size - index} · $backendTag · $summaryLabel"
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelectRun(run.id) },
+                        label = { Text(runLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+            }
+
+            if (selectedRun != null) {
+                val timestamp = selectedRun.completedAtMillis ?: selectedRun.createdAtMillis
+                val backendLabel = if (selectedRun.isLlm) "Local LLM" else "ONNX Zero-Shot"
+                val detailLine = if (selectedRun.isLlm) {
+                    val promptSummary = selectedRun.promptName?.takeIf { it.isNotBlank() } ?: "Prompt"
+                    val classesSummary = selectedRun.promptClasses.joinToString(", ") { "${it.label}: ${it.code}" }
+                    "$backendLabel · ${selectedRun.modelName} · $promptSummary ($classesSummary)"
+                } else {
+                    "$backendLabel · ${selectedRun.modelName} · Labels: ${selectedRun.effectiveLabels.joinToString(", ")}"
+                }
+                Text(
+                    text = detailLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Run at ${SessionFormatters.formatTimestamp(timestamp)} · ${selectedRun.processedUnits}/${selectedRun.totalUnits} units",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscreteLlmSummaryCard(
+    selectedRun: EvaluationRun?,
+    summary: EvaluationSummaryMetrics,
+    totalUnitCount: Int,
+    onInspectInvalidOutputs: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Discrete Local LLM Metrics",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Text(
+                        text = "No threshold",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+
+            Text(
+                text = "Evaluated ${summary.evaluatedUnitCount} / $totalUnitCount labeled units with valid discrete predictions.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            val negativeBaseline = selectedRun?.negativeClassLabel?.takeIf { it.isNotBlank() }
+            if (negativeBaseline != null) {
+                Text(
+                    text = "Negative / baseline class alignment: \"$negativeBaseline\"",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (summary.totalInvalidCount > 0) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Invalid / Unparseable Outputs: ${summary.totalInvalidCount}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "Invalid output: ${summary.invalidOutputCount} · Inference errors: ${summary.inferenceErrorCount} (excluded from TP/FP/TN/FN)",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        TextButton(onClick = onInspectInvalidOutputs) {
+                            Text("Inspect")
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = "Invalid / unparseable outputs: 0",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -1656,6 +1935,7 @@ private fun ConfusionTileContent(
 @Composable
 private fun EvaluationExportCard(
     isExporting: Boolean,
+    isDiscreteRun: Boolean,
     threshold: Float,
     onSavePredictionsCsv: () -> Unit,
     onSharePredictionsCsv: () -> Unit,
@@ -1675,7 +1955,11 @@ private fun EvaluationExportCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "Exports use the current confidence threshold ($thresholdStr).",
+                text = if (isDiscreteRun) {
+                    "Exports use the selected Local LLM Evaluation Run (includes predicted code, label, parse status, and raw output)."
+                } else {
+                    "Exports use the selected ONNX Evaluation Run at confidence threshold $thresholdStr."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1762,14 +2046,17 @@ private fun EvaluationExportCard(
 internal fun ErrorDrillDownView(
     sourceName: String,
     drillDown: ErrorDrillDownState,
+    isDiscreteRun: Boolean,
     threshold: Float,
     availableLabels: List<String>,
     filteredUnits: List<EvaluationUnitOutcome>,
     fpCount: Int,
     fnCount: Int,
+    invalidCount: Int,
     onClose: () -> Unit,
     onThresholdChanged: (Float) -> Unit,
     onOutcomeChanged: (ConfusionOutcome) -> Unit,
+    onShowInvalidChanged: (Boolean) -> Unit,
     onLabelChanged: (String?) -> Unit,
     onSearchQueryChanged: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -1792,12 +2079,20 @@ internal fun ErrorDrillDownView(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${drillDown.outcome.displayLabel}s",
+                        text = if (drillDown.showInvalidOutputs) {
+                            "Invalid / Unparseable Outputs"
+                        } else {
+                            "${drillDown.outcome.displayLabel}s"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "$sourceName · ${drillDown.selectedLabel ?: "All labels"}",
+                        text = if (drillDown.showInvalidOutputs) {
+                            "$sourceName · Local LLM output inspection"
+                        } else {
+                            "$sourceName · ${drillDown.selectedLabel ?: "All labels"}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1805,59 +2100,70 @@ internal fun ErrorDrillDownView(
             }
         }
 
-        item(key = "drilldown_threshold") {
-            val formattedThreshold = String.format(Locale.US, "%.2f", threshold)
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+        if (!isDiscreteRun) {
+            item(key = "drilldown_threshold") {
+                val formattedThreshold = String.format(Locale.US, "%.2f", threshold)
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
-                            text = "Threshold",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = formattedThreshold,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Threshold",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = formattedThreshold,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Slider(
+                            value = threshold,
+                            onValueChange = onThresholdChanged,
+                            valueRange = 0f..1f,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    Slider(
-                        value = threshold,
-                        onValueChange = onThresholdChanged,
-                        valueRange = 0f..1f,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
             }
         }
 
         item(key = "drilldown_outcome_chips") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(
-                    selected = drillDown.outcome == ConfusionOutcome.FALSE_POSITIVE,
+                    selected = !drillDown.showInvalidOutputs && drillDown.outcome == ConfusionOutcome.FALSE_POSITIVE,
                     onClick = { onOutcomeChanged(ConfusionOutcome.FALSE_POSITIVE) },
                     label = { Text("False Positives ($fpCount)") },
                 )
                 FilterChip(
-                    selected = drillDown.outcome == ConfusionOutcome.FALSE_NEGATIVE,
+                    selected = !drillDown.showInvalidOutputs && drillDown.outcome == ConfusionOutcome.FALSE_NEGATIVE,
                     onClick = { onOutcomeChanged(ConfusionOutcome.FALSE_NEGATIVE) },
                     label = { Text("False Negatives ($fnCount)") },
                 )
+                if (isDiscreteRun) {
+                    FilterChip(
+                        selected = drillDown.showInvalidOutputs,
+                        onClick = { onShowInvalidChanged(true) },
+                        label = { Text("Invalid Outputs ($invalidCount)") },
+                    )
+                }
             }
         }
 
-        if (availableLabels.size > 1) {
+        if (!drillDown.showInvalidOutputs && availableLabels.size > 1) {
             item(key = "drilldown_label_chips") {
                 Row(
                     modifier = Modifier
@@ -1887,7 +2193,15 @@ internal fun ErrorDrillDownView(
                 onValueChange = onSearchQueryChanged,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                placeholder = { Text("Filter misclassified units by text or label") },
+                placeholder = {
+                    Text(
+                        if (isDiscreteRun) {
+                            "Filter by text, label, or raw LLM output"
+                        } else {
+                            "Filter misclassified units by text or label"
+                        },
+                    )
+                },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Search,
@@ -1917,7 +2231,11 @@ internal fun ErrorDrillDownView(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "No ${drillDown.outcome.displayLabel.lowercase()}s match the current filter.",
+                            text = if (drillDown.showInvalidOutputs) {
+                                "No invalid or unparseable LLM outputs match the current filter."
+                            } else {
+                                "No ${drillDown.outcome.displayLabel.lowercase()}s match the current filter."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -1932,6 +2250,7 @@ internal fun ErrorDrillDownView(
                     unit = unit,
                     activeOutcome = drillDown.outcome,
                     activeLabel = drillDown.selectedLabel,
+                    showInvalidOutputs = drillDown.showInvalidOutputs,
                 )
             }
         }
@@ -1944,6 +2263,7 @@ private fun MisclassifiedUnitCard(
     unit: EvaluationUnitOutcome,
     activeOutcome: ConfusionOutcome,
     activeLabel: String?,
+    showInvalidOutputs: Boolean = false,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -1965,16 +2285,20 @@ private fun MisclassifiedUnitCard(
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     shape = MaterialTheme.shapes.small,
                 ) {
-                    val matchingLabels = unit.outcomesByLabel.entries
-                        .filter { (label, outcome) ->
-                            outcome == activeOutcome &&
-                                (activeLabel == null || label.equals(activeLabel, ignoreCase = true))
-                        }
-                        .map { it.key }
-                    val badgeText = if (matchingLabels.isEmpty()) {
-                        activeOutcome.shortCode
+                    val badgeText = if (showInvalidOutputs) {
+                        unit.parseStatus?.name ?: "INVALID"
                     } else {
-                        "${activeOutcome.shortCode}: ${matchingLabels.joinToString(", ")}"
+                        val matchingLabels = unit.outcomesByLabel.entries
+                            .filter { (label, outcome) ->
+                                outcome == activeOutcome &&
+                                    (activeLabel == null || label.equals(activeLabel, ignoreCase = true))
+                            }
+                            .map { it.key }
+                        if (matchingLabels.isEmpty()) {
+                            activeOutcome.shortCode
+                        } else {
+                            "${activeOutcome.shortCode}: ${matchingLabels.joinToString(", ")}"
+                        }
                     }
                     Text(
                         text = badgeText,
@@ -1997,7 +2321,7 @@ private fun MisclassifiedUnitCard(
                 )
                 if (unit.groundTruthLabels.isEmpty()) {
                     Text(
-                        text = "None (negative)",
+                        text = "None / Negative",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2023,49 +2347,68 @@ private fun MisclassifiedUnitCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Raw Probability Scores",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    unit.scoresByLabel.entries
-                        .sortedByDescending { it.value }
-                        .forEach { (label, prob) ->
-                            val outcome = unit.outcomesByLabel[label]
-                            val isError = outcome == ConfusionOutcome.FALSE_POSITIVE ||
-                                outcome == ConfusionOutcome.FALSE_NEGATIVE
-                            Surface(
-                                color = if (isError) {
-                                    MaterialTheme.colorScheme.errorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                contentColor = if (isError) {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                shape = MaterialTheme.shapes.small,
-                            ) {
-                                Text(
-                                    text = String.format(
-                                        Locale.US,
-                                        "%s: %.3f (%s)",
-                                        label,
-                                        prob,
-                                        outcome?.shortCode ?: "-",
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                )
+            val parseStatus = unit.parseStatus
+            if (parseStatus != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Local LLM Prediction",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LlmPredictionDetailBlock(
+                        predictedLabel = unit.predictedLabels.firstOrNull(),
+                        predictedCode = unit.predictedCode,
+                        parseStatus = parseStatus,
+                        rawOutput = unit.rawOutput,
+                    )
+                }
+            }
+
+            if (unit.scoresByLabel.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Raw Probability Scores",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        unit.scoresByLabel.entries
+                            .sortedByDescending { it.value }
+                            .forEach { (label, prob) ->
+                                val outcome = unit.outcomesByLabel[label]
+                                val isError = outcome == ConfusionOutcome.FALSE_POSITIVE ||
+                                    outcome == ConfusionOutcome.FALSE_NEGATIVE
+                                Surface(
+                                    color = if (isError) {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    contentColor = if (isError) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    shape = MaterialTheme.shapes.small,
+                                ) {
+                                    Text(
+                                        text = String.format(
+                                            Locale.US,
+                                            "%s: %.3f (%s)",
+                                            label,
+                                            prob,
+                                            outcome?.shortCode ?: "-",
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
                             }
-                        }
+                    }
                 }
             }
         }

@@ -51,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.screen.classifier.domain.ClassificationPrompt
+import com.screen.classifier.domain.ClassifierBackendType
 import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.Session
 import com.screen.classifier.domain.SessionClassificationDefaults
@@ -64,9 +66,12 @@ fun SessionDetailScreen(
     uiState: SessionDetailUiState,
     onSelectType: (ContentType?) -> Unit,
     onSearchQueryChanged: (String) -> Unit,
+    onSelectBackend: (ClassifierBackendType) -> Unit,
+    onSelectPrompt: (Long?) -> Unit,
     onCandidateLabelsChanged: (String) -> Unit,
     onRunClassification: () -> Unit,
     onCancelClassification: () -> Unit,
+    onOpenModelSetup: (ModelSubTab) -> Unit,
     onThresholdChanged: (Float) -> Unit,
     onSelectResultFilter: (ClassificationResultFilter) -> Unit,
     onExportSessionToUri: (Uri) -> Unit,
@@ -163,28 +168,46 @@ fun SessionDetailScreen(
         item(key = "session_classification_card") {
             SessionClassificationCard(
                 latestRun = uiState.latestRun,
+                selectedBackend = uiState.selectedBackend,
                 isModelConfigured = uiState.isModelConfigured,
+                isLocalLlmConfigured = uiState.isLocalLlmConfigured,
+                localLlmModelName = uiState.localLlmModelName,
+                availablePrompts = uiState.availablePrompts,
+                selectedPromptId = uiState.selectedPromptId,
                 hasUnits = uiState.allUnits.isNotEmpty(),
                 candidateLabelsText = uiState.candidateLabelsText,
                 classificationError = uiState.classificationError,
+                onSelectBackend = onSelectBackend,
+                onSelectPrompt = { promptId -> onSelectPrompt(promptId) },
                 onCandidateLabelsChanged = onCandidateLabelsChanged,
                 onRunClassification = onRunClassification,
                 onCancelClassification = onCancelClassification,
+                onOpenModelSetup = onOpenModelSetup,
             )
         }
 
         if (uiState.scoredUnitCount > 0) {
             item(key = "threshold_and_result_filters") {
-                ThresholdTuningCard(
-                    threshold = uiState.confidenceThreshold,
-                    scoredUnitCount = uiState.scoredUnitCount,
-                    positiveUnitCount = uiState.positiveUnitCount,
-                    negativeUnitCount = uiState.negativeUnitCount,
-                    positiveCountsByLabel = uiState.positiveCountsByLabel,
-                    selectedFilter = uiState.resultFilter,
-                    onThresholdChanged = onThresholdChanged,
-                    onSelectFilter = onSelectResultFilter,
-                )
+                if (uiState.isLatestRunLlm) {
+                    DiscreteSessionResultsCard(
+                        scoredUnitCount = uiState.scoredUnitCount,
+                        invalidUnitCount = uiState.invalidUnitCount,
+                        positiveCountsByLabel = uiState.positiveCountsByLabel,
+                        selectedFilter = uiState.resultFilter,
+                        onSelectFilter = onSelectResultFilter,
+                    )
+                } else {
+                    ThresholdTuningCard(
+                        threshold = uiState.confidenceThreshold,
+                        scoredUnitCount = uiState.scoredUnitCount,
+                        positiveUnitCount = uiState.positiveUnitCount,
+                        negativeUnitCount = uiState.negativeUnitCount,
+                        positiveCountsByLabel = uiState.positiveCountsByLabel,
+                        selectedFilter = uiState.resultFilter,
+                        onThresholdChanged = onThresholdChanged,
+                        onSelectFilter = onSelectResultFilter,
+                    )
+                }
             }
         }
 
@@ -370,15 +393,27 @@ private fun SessionSummaryCard(
 @Composable
 private fun SessionClassificationCard(
     latestRun: SessionClassificationRun?,
+    selectedBackend: ClassifierBackendType,
     isModelConfigured: Boolean,
+    isLocalLlmConfigured: Boolean,
+    localLlmModelName: String?,
+    availablePrompts: List<ClassificationPrompt>,
+    selectedPromptId: Long?,
     hasUnits: Boolean,
     candidateLabelsText: String,
     classificationError: String?,
+    onSelectBackend: (ClassifierBackendType) -> Unit,
+    onSelectPrompt: (Long) -> Unit,
     onCandidateLabelsChanged: (String) -> Unit,
     onRunClassification: () -> Unit,
     onCancelClassification: () -> Unit,
+    onOpenModelSetup: (ModelSubTab) -> Unit,
 ) {
     val isInProgress = latestRun?.status?.isInProgress == true
+    val canRunSelectedBackend = when (selectedBackend) {
+        ClassifierBackendType.ONNX -> isModelConfigured
+        ClassifierBackendType.LOCAL_LLM -> isLocalLlmConfigured && availablePrompts.isNotEmpty()
+    }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -402,18 +437,25 @@ private fun SessionClassificationCard(
 
             if (latestRun != null && !isInProgress) {
                 val timestamp = latestRun.completedAtMillis ?: latestRun.createdAtMillis
+                val summaryLine = if (latestRun.isLlm) {
+                    val promptSummary = latestRun.promptName?.takeIf { it.isNotBlank() } ?: "Prompt"
+                    "Local LLM · ${latestRun.modelName} · $promptSummary · ${SessionFormatters.formatTimestamp(timestamp)}"
+                } else {
+                    "ONNX · ${latestRun.modelName} · Labels: ${latestRun.labels.joinToString(", ")} · ${SessionFormatters.formatTimestamp(timestamp)}"
+                }
                 Text(
-                    text = "Model: ${latestRun.modelName} · Labels: ${latestRun.labels.joinToString(", ")} · ${SessionFormatters.formatTimestamp(timestamp)}",
+                    text = summaryLine,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
             if (latestRun != null && latestRun.status.isInProgress) {
+                val backendLabel = if (latestRun.isLlm) "Local LLM" else "ONNX"
                 val progressText = if (latestRun.status == SessionClassificationStatus.QUEUED) {
-                    "Queued for background classification..."
+                    "Queued for $backendLabel background classification..."
                 } else {
-                    "Classifying ${latestRun.processedUnits} / ${latestRun.totalUnits} Content Units..."
+                    "Classifying ($backendLabel) ${latestRun.processedUnits} / ${latestRun.totalUnits} Content Units..."
                 }
                 Text(
                     text = progressText,
@@ -438,24 +480,51 @@ private fun SessionClassificationCard(
                     Text("Cancel")
                 }
             } else {
-                OutlinedTextField(
-                    value = candidateLabelsText,
-                    onValueChange = onCandidateLabelsChanged,
-                    label = { Text("Candidate labels (comma-separated)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                BackendSelectorChips(
+                    selectedBackend = selectedBackend,
+                    onSelectBackend = onSelectBackend,
                 )
-                val parsedLabels = remember(candidateLabelsText) {
-                    SessionClassificationDefaults.parseCandidateLabels(candidateLabelsText)
-                }
-                CandidateLabelChips(
-                    labels = parsedLabels,
-                    onRemoveLabel = { label ->
-                        onCandidateLabelsChanged(
-                            SessionClassificationDefaults.removeCandidateLabel(candidateLabelsText, label),
+
+                when (selectedBackend) {
+                    ClassifierBackendType.ONNX -> {
+                        OutlinedTextField(
+                            value = candidateLabelsText,
+                            onValueChange = onCandidateLabelsChanged,
+                            label = { Text("Candidate labels (comma-separated)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                    },
-                )
+                        val parsedLabels = remember(candidateLabelsText) {
+                            SessionClassificationDefaults.parseCandidateLabels(candidateLabelsText)
+                        }
+                        CandidateLabelChips(
+                            labels = parsedLabels,
+                            onRemoveLabel = { label ->
+                                onCandidateLabelsChanged(
+                                    SessionClassificationDefaults.removeCandidateLabel(candidateLabelsText, label),
+                                )
+                            },
+                        )
+
+                        if (!isModelConfigured) {
+                            SetupShortcutBanner(
+                                message = "Import an ONNX model and tokenizer in Model → ONNX Zero-Shot to classify this Session.",
+                                buttonLabel = "Open ONNX Setup",
+                                onClick = { onOpenModelSetup(ModelSubTab.ONNX_ZERO_SHOT) },
+                            )
+                        }
+                    }
+                    ClassifierBackendType.LOCAL_LLM -> {
+                        LocalLlmPromptPickerSection(
+                            isLocalLlmConfigured = isLocalLlmConfigured,
+                            localLlmModelName = localLlmModelName,
+                            availablePrompts = availablePrompts,
+                            selectedPromptId = selectedPromptId,
+                            onSelectPrompt = onSelectPrompt,
+                            onOpenLocalLlmSetup = { onOpenModelSetup(ModelSubTab.LOCAL_LLM) },
+                        )
+                    }
+                }
 
                 val errorToDisplay = classificationError ?: latestRun?.lastError
                 if (!errorToDisplay.isNullOrBlank()) {
@@ -464,17 +533,11 @@ private fun SessionClassificationCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
-                } else if (!isModelConfigured) {
-                    Text(
-                        text = "Import an ONNX model and tokenizer in the Model tab to classify this Session.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
 
                 Button(
                     onClick = onRunClassification,
-                    enabled = isModelConfigured && hasUnits,
+                    enabled = canRunSelectedBackend && hasUnits,
                 ) {
                     Icon(
                         imageVector = if (latestRun != null) Icons.Default.Refresh else Icons.Default.PlayArrow,
@@ -483,6 +546,75 @@ private fun SessionClassificationCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(if (latestRun != null) "Re-classify Session" else "Classify Session")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscreteSessionResultsCard(
+    scoredUnitCount: Int,
+    invalidUnitCount: Int,
+    positiveCountsByLabel: Map<String, Int>,
+    selectedFilter: ClassificationResultFilter,
+    onSelectFilter: (ClassificationResultFilter) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Local LLM Predictions",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "$scoredUnitCount classified",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (invalidUnitCount > 0) {
+                Text(
+                    text = "$invalidUnitCount unit(s) returned invalid or unparseable LLM output.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = selectedFilter == ClassificationResultFilter.All,
+                    onClick = { onSelectFilter(ClassificationResultFilter.All) },
+                    label = { Text("All ($scoredUnitCount)") },
+                )
+                positiveCountsByLabel.forEach { (label, count) ->
+                    val filter = ClassificationResultFilter.PredictedLabel(label)
+                    FilterChip(
+                        selected = selectedFilter == filter,
+                        onClick = { onSelectFilter(filter) },
+                        label = { Text("$label ($count)") },
+                    )
+                }
+                if (invalidUnitCount > 0) {
+                    FilterChip(
+                        selected = selectedFilter == ClassificationResultFilter.InvalidOutput,
+                        onClick = { onSelectFilter(ClassificationResultFilter.InvalidOutput) },
+                        label = { Text("Invalid ($invalidUnitCount)") },
+                    )
                 }
             }
         }
@@ -689,37 +821,47 @@ private fun ContentUnitCard(
 
             if (classifiedUnit.isScored) {
                 Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    classifiedUnit.scores.forEach { score ->
-                        val isPositive = score.probability >= threshold
-                        Surface(
-                            color = if (isPositive) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            contentColor = if (isPositive) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            shape = MaterialTheme.shapes.small,
-                        ) {
-                            Text(
-                                text = String.format(
-                                    Locale.US,
-                                    "%s: %.2f",
-                                    score.label,
-                                    score.probability,
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = if (isPositive) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
+                val llmPrediction = classifiedUnit.llmPrediction
+                if (llmPrediction != null) {
+                    LlmPredictionDetailBlock(
+                        predictedLabel = llmPrediction.predictedLabel,
+                        predictedCode = llmPrediction.predictedCode,
+                        parseStatus = llmPrediction.parseStatus,
+                        rawOutput = llmPrediction.rawOutput,
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        classifiedUnit.scores.forEach { score ->
+                            val isPositive = score.probability >= threshold
+                            Surface(
+                                color = if (isPositive) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = if (isPositive) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                shape = MaterialTheme.shapes.small,
+                            ) {
+                                Text(
+                                    text = String.format(
+                                        Locale.US,
+                                        "%s: %.2f",
+                                        score.label,
+                                        score.probability,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = if (isPositive) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
                         }
                     }
                 }

@@ -122,8 +122,19 @@ class MainActivity : ComponentActivity() {
                         sessionClassificationRepository = app.sessionClassificationRepository,
                         workScheduler = app.evaluationWorkScheduler,
                         classifierManager = app.classifierManager,
+                        localLlmManager = app.localLlmManager,
+                        promptRepository = app.classificationPromptRepository,
                     ),
                 )
+
+                val navigateToModelSetup: (ModelSubTab) -> Unit = { subTab ->
+                    selectedModelSubTab = subTab
+                    selectedTab = MainTab.MODEL
+                    when (subTab) {
+                        ModelSubTab.ONNX_ZERO_SHOT -> modelSetupViewModel.refresh()
+                        ModelSubTab.LOCAL_LLM -> localLlmSetupViewModel.refresh()
+                    }
+                }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
@@ -260,6 +271,8 @@ class MainActivity : ComponentActivity() {
                                         workScheduler = app.sessionClassificationScheduler,
                                         classifierManager = app.classifierManager,
                                         csvExporter = app.sessionCsvExporter,
+                                        localLlmManager = app.localLlmManager,
+                                        promptRepository = app.classificationPromptRepository,
                                     ),
                                 )
                                 val detailUiState by detailViewModel.uiState.collectAsStateWithLifecycle()
@@ -267,9 +280,12 @@ class MainActivity : ComponentActivity() {
                                     uiState = detailUiState,
                                     onSelectType = detailViewModel::selectType,
                                     onSearchQueryChanged = detailViewModel::updateSearchQuery,
+                                    onSelectBackend = detailViewModel::selectBackend,
+                                    onSelectPrompt = detailViewModel::selectPrompt,
                                     onCandidateLabelsChanged = detailViewModel::updateCandidateLabelsText,
                                     onRunClassification = detailViewModel::runClassification,
                                     onCancelClassification = detailViewModel::cancelClassification,
+                                    onOpenModelSetup = navigateToModelSetup,
                                     onThresholdChanged = detailViewModel::updateConfidenceThreshold,
                                     onSelectResultFilter = detailViewModel::selectResultFilter,
                                     onExportSessionToUri = { uri ->
@@ -315,6 +331,8 @@ class MainActivity : ComponentActivity() {
                                         workScheduler = app.evaluationWorkScheduler,
                                         classifierManager = app.classifierManager,
                                         csvExporter = app.evaluationCsvExporter,
+                                        localLlmManager = app.localLlmManager,
+                                        promptRepository = app.classificationPromptRepository,
                                     ),
                                 )
                                 val detailUiState by detailViewModel.uiState.collectAsStateWithLifecycle()
@@ -337,13 +355,20 @@ class MainActivity : ComponentActivity() {
                                     onToggleEditSessionSelection = detailViewModel::toggleEditSessionSelection,
                                     onToggleEditSelectAllSessions = detailViewModel::toggleEditSelectAllSessions,
                                     onConfirmEditSessions = detailViewModel::confirmEditSessions,
+                                    onSelectBackend = detailViewModel::selectBackend,
+                                    onSelectPrompt = detailViewModel::selectPrompt,
+                                    onSelectRun = detailViewModel::selectRun,
+                                    onDeleteRun = detailViewModel::deleteRun,
                                     onOpenErrorDrillDown = detailViewModel::openErrorDrillDown,
+                                    onOpenInvalidOutputsDrillDown = detailViewModel::openInvalidOutputsDrillDown,
                                     onCloseErrorDrillDown = detailViewModel::closeErrorDrillDown,
                                     onDrillDownOutcomeChanged = detailViewModel::updateDrillDownOutcome,
+                                    onDrillDownShowInvalidChanged = detailViewModel::updateDrillDownShowInvalid,
                                     onDrillDownLabelChanged = detailViewModel::updateDrillDownLabel,
                                     onDrillDownSearchQueryChanged = detailViewModel::updateDrillDownSearchQuery,
                                     onRunClassification = detailViewModel::runClassification,
                                     onCancelClassification = detailViewModel::cancelClassification,
+                                    onOpenModelSetup = navigateToModelSetup,
                                     onExportPredictionsToUri = { uri ->
                                         detailViewModel.exportPredictionsToUri(this, uri)
                                     },
@@ -379,8 +404,10 @@ class MainActivity : ComponentActivity() {
                                         selectedDatasetId = datasetId
                                     },
                                     onRunClassification = evaluationDatasetsViewModel::runClassification,
+                                    onRunLlmClassification = evaluationDatasetsViewModel::runLlmClassification,
                                     onCancelClassification = evaluationDatasetsViewModel::cancelClassification,
                                     onDeleteDataset = evaluationDatasetsViewModel::deleteDataset,
+                                    onOpenModelSetup = navigateToModelSetup,
                                     onDismissMessages = evaluationDatasetsViewModel::dismissMessages,
                                     modifier = Modifier.padding(innerPadding),
                                 )

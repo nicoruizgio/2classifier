@@ -8,10 +8,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.ClassifierStatus
+import com.screen.classifier.classifier.LocalLlmManager
+import com.screen.classifier.classifier.LocalLlmStatus
+import com.screen.classifier.classifier.LocalLlmStorageSnapshot
 import com.screen.classifier.classifier.ZeroShotClassifier
+import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.data.SessionClassificationRepository
 import com.screen.classifier.data.SessionRepository
+import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.EvaluationDataset
 import com.screen.classifier.domain.Session
 import com.screen.classifier.domain.SessionClassificationDefaults
@@ -20,10 +25,12 @@ import com.screen.classifier.evaluation.EvaluationCsvParser
 import com.screen.classifier.evaluation.EvaluationWorkScheduler
 import com.screen.classifier.evaluation.ParsedEvaluationDataset
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -48,6 +55,9 @@ data class EvaluationDatasetsUiState(
     val datasets: List<EvaluationDataset> = emptyList(),
     val availableSessions: List<Session> = emptyList(),
     val isModelConfigured: Boolean = false,
+    val isLocalLlmConfigured: Boolean = false,
+    val localLlmModelName: String? = null,
+    val availablePrompts: List<ClassificationPrompt> = emptyList(),
     val classifierStatus: ClassifierStatus = ClassifierStatus.NotConfigured,
     val isParsingFile: Boolean = false,
     val isSavingImport: Boolean = false,
@@ -55,7 +65,10 @@ data class EvaluationDatasetsUiState(
     val addSessionsDialog: AddSessionsDialogState? = null,
     val errorMessage: String? = null,
     val statusMessage: String? = null,
-)
+) {
+    val isAnyBackendConfigured: Boolean
+        get() = isModelConfigured || (isLocalLlmConfigured && availablePrompts.isNotEmpty())
+}
 
 private data class EvaluationInteractionState(
     val isParsingFile: Boolean = false,
@@ -72,22 +85,39 @@ class EvaluationDatasetsViewModel(
     private val sessionClassificationRepository: SessionClassificationRepository,
     private val workScheduler: EvaluationWorkScheduler,
     private val classifierManager: ClassifierManager,
+    private val localLlmManager: LocalLlmManager? = null,
+    private val promptRepository: ClassificationPromptRepository? = null,
 ) : ViewModel() {
 
     private val interaction = MutableStateFlow(EvaluationInteractionState())
 
+    private val llmConfigFlow: Flow<Pair<LocalLlmStorageSnapshot, List<ClassificationPrompt>>> = combine(
+        localLlmManager?.modelStore?.snapshot ?: flowOf(LocalLlmStorageSnapshot(modelsDirectoryPath = "")),
+        promptRepository?.observePrompts() ?: flowOf(emptyList()),
+    ) { snapshot, prompts ->
+        snapshot to prompts
+    }
+
     val uiState: StateFlow<EvaluationDatasetsUiState> = combine(
-        repository.observeDatasets(),
-        sessionRepository.observeSessions(),
-        classifierManager.modelStore.snapshot,
-        classifierManager.status,
+        combine(
+            repository.observeDatasets(),
+            sessionRepository.observeSessions(),
+            classifierManager.modelStore.snapshot,
+            classifierManager.status,
+        ) { datasets, sessions, storage, classifierStatus ->
+            DatasetsCoreBundle(datasets, sessions, storage.isComplete, classifierStatus)
+        },
+        llmConfigFlow,
         interaction,
-    ) { datasets, sessions, storage, classifierStatus, ui ->
+    ) { core, (llmSnapshot, prompts), ui ->
         EvaluationDatasetsUiState(
-            datasets = datasets,
-            availableSessions = sessions,
-            isModelConfigured = storage.isComplete,
-            classifierStatus = classifierStatus,
+            datasets = core.datasets,
+            availableSessions = core.sessions,
+            isModelConfigured = core.isModelConfigured,
+            isLocalLlmConfigured = llmSnapshot.isConfigured,
+            localLlmModelName = llmSnapshot.ggufModel?.name,
+            availablePrompts = prompts,
+            classifierStatus = core.classifierStatus,
             isParsingFile = ui.isParsingFile,
             isSavingImport = ui.isSavingImport,
             pendingImport = ui.pendingImport,
@@ -100,6 +130,8 @@ class EvaluationDatasetsViewModel(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = EvaluationDatasetsUiState(
             isModelConfigured = classifierManager.modelStore.snapshot.value.isComplete,
+            isLocalLlmConfigured = localLlmManager?.modelStore?.snapshot?.value?.isConfigured == true,
+            localLlmModelName = localLlmManager?.modelStore?.snapshot?.value?.ggufModel?.name,
             classifierStatus = classifierManager.status.value,
         ),
     )
@@ -107,6 +139,7 @@ class EvaluationDatasetsViewModel(
     fun refreshModelStatus() {
         viewModelScope.launch {
             classifierManager.refreshStorage()
+            localLlmManager?.refreshStorage()
         }
     }
 
@@ -425,6 +458,37 @@ class EvaluationDatasetsViewModel(
         }
     }
 
+    fun runLlmClassification(datasetId: Long, promptId: Long) {
+        val ggufModel = localLlmManager?.modelStore?.snapshot?.value?.ggufModel
+        if (ggufModel == null) {
+            interaction.update {
+                it.copy(
+                    errorMessage = "Import a .gguf model in the Model → Local LLM tab before running Local LLM classification.",
+                )
+            }
+            return
+        }
+        val modelName = when (val status = localLlmManager.status.value) {
+            is LocalLlmStatus.Loaded -> status.modelName
+            is LocalLlmStatus.ReadyToLoad -> status.modelName
+            else -> ggufModel.name
+        }
+        viewModelScope.launch {
+            interaction.update { it.copy(errorMessage = null, statusMessage = null) }
+            runCatching {
+                workScheduler.enqueueLlmClassification(
+                    datasetId = datasetId,
+                    promptId = promptId,
+                    modelName = modelName,
+                )
+            }.onFailure { err ->
+                interaction.update {
+                    it.copy(errorMessage = err.message ?: "Could not start Local LLM classification job.")
+                }
+            }
+        }
+    }
+
     fun cancelClassification(datasetId: Long) {
         viewModelScope.launch {
             interaction.update { it.copy(errorMessage = null, statusMessage = null) }
@@ -456,12 +520,21 @@ class EvaluationDatasetsViewModel(
         interaction.update { it.copy(errorMessage = null, statusMessage = null) }
     }
 
+    private data class DatasetsCoreBundle(
+        val datasets: List<EvaluationDataset>,
+        val sessions: List<Session>,
+        val isModelConfigured: Boolean,
+        val classifierStatus: ClassifierStatus,
+    )
+
     class Factory(
         private val repository: EvaluationDatasetRepository,
         private val sessionRepository: SessionRepository,
         private val sessionClassificationRepository: SessionClassificationRepository,
         private val workScheduler: EvaluationWorkScheduler,
         private val classifierManager: ClassifierManager,
+        private val localLlmManager: LocalLlmManager? = null,
+        private val promptRepository: ClassificationPromptRepository? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -474,6 +547,8 @@ class EvaluationDatasetsViewModel(
                 sessionClassificationRepository = sessionClassificationRepository,
                 workScheduler = workScheduler,
                 classifierManager = classifierManager,
+                localLlmManager = localLlmManager,
+                promptRepository = promptRepository,
             ) as T
         }
     }
