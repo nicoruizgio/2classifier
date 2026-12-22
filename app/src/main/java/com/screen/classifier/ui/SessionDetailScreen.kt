@@ -1,5 +1,8 @@
 package com.screen.classifier.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,21 +13,30 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,14 +45,24 @@ import androidx.compose.ui.unit.dp
 import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.ContentUnit
 import com.screen.classifier.domain.Session
+import com.screen.classifier.export.SessionCsvExporter
 
 @Composable
 fun SessionDetailScreen(
     uiState: SessionDetailUiState,
     onSelectType: (ContentType?) -> Unit,
     onSearchQueryChanged: (String) -> Unit,
+    onExportSessionToUri: (Uri) -> Unit,
+    onShareSessionCsv: () -> Unit,
+    onDismissExportFeedback: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val createCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        if (uri != null) onExportSessionToUri(uri)
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -54,7 +76,70 @@ fun SessionDetailScreen(
                     feedPostCount = uiState.feedPostCount,
                     reelCount = uiState.reelCount,
                     commentCount = uiState.commentCount,
+                    isExporting = uiState.isExporting,
+                    onSaveCsv = {
+                        createCsvLauncher.launch(
+                            SessionCsvExporter.defaultSessionFileName(session.id),
+                        )
+                    },
+                    onShareCsv = onShareSessionCsv,
                 )
+            }
+        }
+
+        if (uiState.exportError != null) {
+            item(key = "export_error_banner") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(imageVector = Icons.Default.ErrorOutline, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = uiState.exportError,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onDismissExportFeedback) {
+                            Text("OK")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (uiState.exportMessage != null) {
+            item(key = "export_success_banner") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = uiState.exportMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onDismissExportFeedback) {
+                            Text("OK")
+                        }
+                    }
+                }
             }
         }
 
@@ -162,6 +247,9 @@ private fun SessionSummaryCard(
     feedPostCount: Int,
     reelCount: Int,
     commentCount: Int,
+    isExporting: Boolean,
+    onSaveCsv: () -> Unit,
+    onShareCsv: () -> Unit,
 ) {
     val nowMillis = System.currentTimeMillis()
     val startText = SessionFormatters.formatTimestamp(session.startedAtMillis)
@@ -196,6 +284,33 @@ private fun SessionSummaryCard(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Medium,
             )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onSaveCsv,
+                    enabled = !isExporting,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Save CSV")
+                }
+                OutlinedButton(
+                    onClick = onShareCsv,
+                    enabled = !isExporting,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Share CSV")
+                }
+            }
         }
     }
 }

@@ -6,4 +6,7 @@
     <files-path
         name="internal_inspector_dumps"
         path="inspector_dumps/" />
+    <cache-path
+        name="csv_exports"
+        path="csv_exports/" />
 </paths>

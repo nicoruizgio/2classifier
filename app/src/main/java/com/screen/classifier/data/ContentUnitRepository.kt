@@ -27,6 +27,9 @@ class ContentUnitRepository(
     suspend fun getContentUnitsForSession(sessionId: Long): List<ContentUnit> =
         contentUnitDao.getBySessionId(sessionId).map { it.toDomain() }
 
+    suspend fun getAllContentUnits(): List<ContentUnit> =
+        contentUnitDao.getAll().map { it.toDomain() }
+
     /**
      * Records [units] into [sessionId], deduplicating against existing Content Units in the
      * same Session and updating truncated captions in place when an expanded version arrives.

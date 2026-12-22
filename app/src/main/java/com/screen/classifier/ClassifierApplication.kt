@@ -10,6 +10,7 @@ import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.data.local.AppDatabase
 import com.screen.classifier.evaluation.EvaluationWorkScheduler
 import com.screen.classifier.evaluation.WorkManagerEvaluationWorkScheduler
+import com.screen.classifier.export.SessionCsvExporter
 import com.screen.classifier.inspector.AccessibilityInspectorRecorder
 import com.screen.classifier.inspector.InspectorDumpStore
 import com.screen.classifier.session.SessionCoordinator
@@ -23,6 +24,9 @@ class ClassifierApplication : Application() {
         private set
 
     lateinit var contentUnitRepository: ContentUnitRepository
+        private set
+
+    lateinit var sessionCsvExporter: SessionCsvExporter
         private set
 
     lateinit var evaluationDatasetRepository: EvaluationDatasetRepository
@@ -51,6 +55,7 @@ class ClassifierApplication : Application() {
         database = AppDatabase.create(this)
         sessionRepository = SessionRepository(database.sessionDao())
         contentUnitRepository = ContentUnitRepository(database.contentUnitDao())
+        sessionCsvExporter = SessionCsvExporter(contentUnitRepository)
         evaluationDatasetRepository = EvaluationDatasetRepository(database.evaluationDatasetDao())
         evaluationWorkScheduler = WorkManagerEvaluationWorkScheduler(
             context = this,

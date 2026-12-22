@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
                 val sessionListViewModel: SessionListViewModel = viewModel(
                     factory = SessionListViewModel.Factory(
                         sessionRepository = app.sessionRepository,
+                        csvExporter = app.sessionCsvExporter,
                         checkAccessibilityEnabled = {
                             AccessibilityStatusChecker.isServiceEnabled(applicationContext)
                         },
@@ -222,6 +223,7 @@ class MainActivity : ComponentActivity() {
                                         sessionId = activeDetailId,
                                         sessionRepository = app.sessionRepository,
                                         contentUnitRepository = app.contentUnitRepository,
+                                        csvExporter = app.sessionCsvExporter,
                                     ),
                                 )
                                 val detailUiState by detailViewModel.uiState.collectAsStateWithLifecycle()
@@ -229,6 +231,13 @@ class MainActivity : ComponentActivity() {
                                     uiState = detailUiState,
                                     onSelectType = detailViewModel::selectType,
                                     onSearchQueryChanged = detailViewModel::updateSearchQuery,
+                                    onExportSessionToUri = { uri ->
+                                        detailViewModel.exportSessionToUri(this, uri)
+                                    },
+                                    onShareSessionCsv = {
+                                        detailViewModel.shareSessionCsv(this)
+                                    },
+                                    onDismissExportFeedback = detailViewModel::dismissExportFeedback,
                                     modifier = Modifier.padding(innerPadding),
                                 )
                             } else {
@@ -241,6 +250,13 @@ class MainActivity : ComponentActivity() {
                                         selectedSessionId = sessionId
                                     },
                                     onDeleteSession = sessionListViewModel::deleteSession,
+                                    onExportAllToUri = { uri ->
+                                        sessionListViewModel.exportAllSessionsToUri(this, uri)
+                                    },
+                                    onShareAllCsv = {
+                                        sessionListViewModel.shareAllSessionsCsv(this)
+                                    },
+                                    onDismissExportFeedback = sessionListViewModel::dismissExportFeedback,
                                     modifier = Modifier.padding(innerPadding),
                                 )
                             }

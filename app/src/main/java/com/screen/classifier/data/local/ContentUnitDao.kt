@@ -39,6 +39,14 @@ interface ContentUnitDao {
     @Query(
         """
         SELECT * FROM content_units
+        ORDER BY session_id ASC, captured_at_millis ASC, id ASC
+        """,
+    )
+    suspend fun getAll(): List<ContentUnitEntity>
+
+    @Query(
+        """
+        SELECT * FROM content_units
         WHERE session_id = :sessionId
         ORDER BY captured_at_millis ASC, id ASC
         """,
