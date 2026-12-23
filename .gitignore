@@ -1,6 +1,7 @@
 .gradle/
 build/
 app/build/
+detekt-rules/build/
 local.properties
 .idea/
 *.iml

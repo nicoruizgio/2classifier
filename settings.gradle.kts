@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "InstagramClassifier"
 include(":app")
+include(":detekt-rules")

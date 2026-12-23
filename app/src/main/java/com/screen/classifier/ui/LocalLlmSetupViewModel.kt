@@ -13,6 +13,7 @@ import com.screen.classifier.classifier.LocalLlmGenerationResult
 import com.screen.classifier.classifier.LocalLlmManager
 import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.LocalLlmStorageSnapshot
+import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.ClassificationPromptClass
@@ -166,7 +167,7 @@ class LocalLlmSetupViewModel(
                     errorMessage = null,
                 )
             }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 localLlmManager.unloadModel()
                 withContext(Dispatchers.IO) {
                     localLlmManager.modelStore.importGgufModel(appContext, uri)
@@ -354,7 +355,7 @@ class LocalLlmSetupViewModel(
                 val editingId = currentEditor.editingPromptId
                 updateEditor { it.copy(isSaving = true, validationErrors = emptyList()) }
                 viewModelScope.launch {
-                    val result = runCatching {
+                    val result = runCatchingCancellable {
                         if (editingId == null) {
                             promptRepository.createPrompt(validDraft)
                         } else {
@@ -389,7 +390,7 @@ class LocalLlmSetupViewModel(
 
     fun deletePrompt(promptId: Long) {
         viewModelScope.launch {
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 promptRepository.deletePrompt(promptId)
             }
             result.exceptionOrNull()?.let { err ->

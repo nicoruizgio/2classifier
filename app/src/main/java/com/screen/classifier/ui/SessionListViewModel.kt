@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.domain.Session
 import com.screen.classifier.export.SessionCsvExporter
@@ -78,7 +79,7 @@ class SessionListViewModel(
             exportState.update {
                 it.copy(isExporting = true, exportMessage = null, exportError = null)
             }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) {
                     val csv = csvExporter.exportAllSessionsCsv()
                     SessionCsvSharer.writeToUri(appContext, uri, csv)
@@ -108,7 +109,7 @@ class SessionListViewModel(
             exportState.update {
                 it.copy(isExporting = true, exportMessage = null, exportError = null)
             }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 val fileName = SessionCsvExporter.defaultAllSessionsFileName()
                 val csv = withContext(Dispatchers.IO) {
                     csvExporter.exportAllSessionsCsv()
