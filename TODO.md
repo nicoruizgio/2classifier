@@ -40,7 +40,7 @@ Do this one first. Phase 1 (PR #40) built the shared module and moved **Sessions
 
 **To reproduce:** classify a Session with the local LLM, export it as CSV, and check `predicted_labels`.
 
-**Possible fix:** also read the latest run's local LLM predictions. `getLatestLlmPredictionsForSession` and `getLatestLlmPredictionsForAllSessions` already exist in `SessionClassificationRepository` but nothing calls them. Decide what `scores` should contain for a local LLM run, which has no probabilities.
+**Possible fix:** also read the latest run's local LLM predictions. `getLatestLlmPredictionsForSession` and `getLatestLlmPredictionsForAllSessions` already exist in `SessionClassificationRepository` but nothing calls them. Decide what `scores` should contain for a local LLM run: d1-2B predictions have `classProbabilities`, those of generative models have none.
 
 **Tests:** export a Session classified by the local LLM without passing `metadataByUnitId`. No current test does this.
 

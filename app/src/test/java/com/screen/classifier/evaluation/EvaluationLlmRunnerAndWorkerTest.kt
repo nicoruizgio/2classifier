@@ -24,6 +24,7 @@ import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.data.local.AppDatabase
+import com.screen.classifier.domain.ClassProbability
 import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
@@ -145,6 +146,7 @@ class EvaluationLlmRunnerAndWorkerTest {
         val units = repository.getUnits(datasetId)
         val predictions = repository.getLlmPredictionsForRun(run.id).associateBy { it.unitId }
         assertEquals(3, predictions.size)
+        assertTrue(predictions.values.all { it.classProbabilities.isEmpty() })
         assertEquals("political", predictions[units[0].id]!!.predictedLabel)
         assertEquals("1", predictions[units[0].id]!!.predictedCode)
         assertEquals(LlmParseStatus.VALID, predictions[units[0].id]!!.parseStatus)
@@ -195,6 +197,7 @@ class EvaluationLlmRunnerAndWorkerTest {
         val contentUnits = repository.getSessionContentUnits(datasetId)
         val predictions = repository.getSessionLlmPredictionsForRun(runId).associateBy { it.unitId }
         assertEquals(2, predictions.size)
+        assertTrue(predictions.values.all { it.classProbabilities.isEmpty() })
         assertEquals("political", predictions[contentUnits[0].id]!!.predictedLabel)
         assertEquals("non-political", predictions[contentUnits[1].id]!!.predictedLabel)
     }
@@ -460,6 +463,38 @@ class EvaluationLlmRunnerAndWorkerTest {
             listOf("1" to "political", "2" to "non-political"),
             repository.getUnits(datasetId).map { predictions[it.id]!!.predictedCode to predictions[it.id]!!.predictedLabel },
         )
+        assertEquals(
+            listOf(
+                listOf(ClassProbability("political", "1", 0.9f), ClassProbability("non-political", "2", 0.1f)),
+                listOf(ClassProbability("political", "1", 0.2f), ClassProbability("non-political", "2", 0.8f)),
+            ),
+            repository.getUnits(datasetId).map { predictions[it.id]!!.classProbabilities },
+        )
+    }
+
+    @Test
+    fun classProbabilitiesStayReadableWhenALabelContainsControlCharacters() = runTest {
+        val parsed = (EvaluationCsvParser.parse("text,labels\nA post,") as EvaluationCsvParseResult.Success).dataset
+        val datasetId = repository.importDataset("Pasted label", "pasted.csv", parsed)
+        val prompt = promptRepository.createPrompt(
+            ClassificationPromptDraft(
+                name = "Pasted",
+                instructions = "Choose the topic.",
+                classes = listOf(
+                    ClassificationPromptClass("party\u001Fpolitics", "1"),
+                    ClassificationPromptClass("other\u001Etopics", "2"),
+                ),
+            ),
+        )
+        val engine = FakeDecisionEngine { _, _ -> decided(0.6f, 0.4f) }
+
+        val outcome = EvaluationClassificationRunner(repository, engine, fakeClock)
+            .runLlm(datasetId, prompt, engine.modelName) as EvaluationRunOutcome.Completed
+
+        assertEquals(
+            listOf(ClassProbability("party politics", "1", 0.6f), ClassProbability("other topics", "2", 0.4f)),
+            repository.getLlmPredictionsForRun(outcome.runId!!).single().classProbabilities,
+        )
     }
 
     @Test
@@ -497,6 +532,14 @@ class EvaluationLlmRunnerAndWorkerTest {
             listOf("p" to "politics", "m" to "music"),
             repository.getSessionContentUnits(datasetId)
                 .map { predictions[it.id]!!.predictedCode to predictions[it.id]!!.predictedLabel },
+        )
+        assertEquals(
+            listOf(
+                listOf("sports" to 0.1f, "politics" to 0.7f, "music" to 0.2f),
+                listOf("sports" to 0.1f, "politics" to 0.2f, "music" to 0.7f),
+            ),
+            repository.getSessionContentUnits(datasetId)
+                .map { unit -> predictions[unit.id]!!.classProbabilities.map { it.label to it.probability } },
         )
     }
 

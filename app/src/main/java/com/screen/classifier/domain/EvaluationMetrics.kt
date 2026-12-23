@@ -33,6 +33,7 @@ data class DiscretePredictedGroundTruthUnit(
     val predictedLabel: String?,
     val rawOutput: String,
     val parseStatus: LlmParseStatus,
+    val classProbabilities: List<ClassProbability> = emptyList(),
 )
 
 data class LabelEvaluationMetrics(
@@ -83,6 +84,7 @@ data class EvaluationUnitOutcome(
     val predictedCode: String? = null,
     val rawOutput: String? = null,
     val parseStatus: LlmParseStatus? = null,
+    val classProbabilities: List<ClassProbability> = emptyList(),
 ) {
     val isScored: Boolean
         get() = scoresByLabel.isNotEmpty() || parseStatus == LlmParseStatus.VALID
@@ -226,6 +228,7 @@ object EvaluationMetricsCalculator {
                     predictedLabel = prediction.predictedLabel,
                     rawOutput = prediction.rawOutput,
                     parseStatus = prediction.parseStatus,
+                    classProbabilities = prediction.classProbabilities,
                 )
             }
         return evaluateDiscreteUnits(
@@ -298,6 +301,7 @@ object EvaluationMetricsCalculator {
                     predictedCode = unit.predictedCode,
                     rawOutput = unit.rawOutput,
                     parseStatus = effectiveStatus,
+                    classProbabilities = unit.classProbabilities,
                 )
             } else {
                 val predictedLower = matchedCanonicalPredicted!!.lowercase()
@@ -324,6 +328,7 @@ object EvaluationMetricsCalculator {
                     predictedCode = unit.predictedCode,
                     rawOutput = unit.rawOutput,
                     parseStatus = LlmParseStatus.VALID,
+                    classProbabilities = unit.classProbabilities,
                 )
             }
         }

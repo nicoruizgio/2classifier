@@ -290,6 +290,7 @@ class EvaluationClassificationRunner(
                         parseStatus = classification.parseStatus,
                         processedUnits = completedCount,
                         scoredAtMillis = clock.nowMillis(),
+                        classProbabilities = classification.classProbabilities,
                     )
                 } else {
                     repository.recordRunLlmPrediction(
@@ -302,6 +303,7 @@ class EvaluationClassificationRunner(
                         parseStatus = classification.parseStatus,
                         processedUnits = completedCount,
                         scoredAtMillis = clock.nowMillis(),
+                        classProbabilities = classification.classProbabilities,
                     )
                 }
                 onProgress(completedCount, units.size)

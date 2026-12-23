@@ -70,4 +70,5 @@ data class EvaluationLlmPrediction(
     val rawOutput: String,
     val parseStatus: LlmParseStatus,
     val scoredAtMillis: Long,
+    val classProbabilities: List<ClassProbability> = emptyList(),
 )

@@ -5,15 +5,16 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.screen.classifier.classifier.ClassificationPromptRenderer
 import com.screen.classifier.classifier.LocalLlmBatchClassifier
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmManager
+import com.screen.classifier.classifier.LocalLlmModelKind
 import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.LocalLlmStorageSnapshot
 import com.screen.classifier.classifier.LocalLlmUnitClassification
 import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.data.ClassificationPromptRepository
+import com.screen.classifier.domain.ClassProbability
 import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
@@ -42,16 +43,6 @@ data class ClassificationPromptEditorState(
     val isEditing: Boolean
         get() = editingPromptId != null
 
-    val liveRenderedPreview: String
-        get() = ClassificationPromptRenderer.renderPreview(
-            draft = ClassificationPromptDraft(
-                name = name,
-                instructions = instructions,
-                classes = classes,
-                negativeClassLabel = negativeClassLabel,
-            ),
-        ).fullPrompt
-
     companion object {
         fun defaultClasses(): List<ClassificationPromptClass> = listOf(
             ClassificationPromptClass(label = "", code = "1"),
@@ -71,6 +62,8 @@ sealed interface LocalLlmAdHocTestResult {
         val rawOutput: String,
         val truncated: Boolean,
         override val durationMs: Long,
+        /** Empty when the model gives no probabilities. */
+        val classProbabilities: List<ClassProbability> = emptyList(),
     ) : LocalLlmAdHocTestResult
 
     data class InvalidOutput(
@@ -98,6 +91,7 @@ private fun LocalLlmUnitClassification.toAdHocTestResult(
         rawOutput = rawOutput,
         truncated = wasTruncated,
         durationMs = durationMs,
+        classProbabilities = classProbabilities,
     )
     LlmParseStatus.INVALID_OUTPUT -> LocalLlmAdHocTestResult.InvalidOutput(
         promptName = promptName,
@@ -124,7 +118,18 @@ data class LocalLlmSetupUiState(
     val isRunningTest: Boolean = false,
     val lastTestResult: LocalLlmAdHocTestResult? = null,
     val errorMessage: String? = null,
-)
+) {
+    /** The kind of model the prompt editor writes for: the loaded one, or a decision model if none is loaded. */
+    val editorModelKind: LocalLlmModelKind
+        get() = (llmStatus as? LocalLlmStatus.Loaded)?.kind ?: LocalLlmModelKind.DECISION
+
+    /** What the model will read for the prompt being edited, or why it cannot read it. */
+    val editorPromptPreview: String?
+        get() = editor?.let {
+            LocalLlmBatchClassifier.previewPrompt(it.instructions, it.classes, editorModelKind)
+                .getOrElse { error -> error.message ?: "This prompt cannot be shown." }
+        }
+}
 
 private data class LocalLlmInteractionState(
     val isImporting: Boolean = false,

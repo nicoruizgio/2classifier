@@ -1,6 +1,7 @@
 package com.screen.classifier.classifier
 
 import com.screen.classifier.coroutines.runCatchingCancellable
+import com.screen.classifier.domain.ClassProbability
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.LlmParseStatus
 
@@ -10,6 +11,8 @@ data class LocalLlmUnitClassification(
     val rawOutput: String,
     val parseStatus: LlmParseStatus,
     val wasTruncated: Boolean = false,
+    /** One for each class, in the order of the classes. Empty for a generative model or a failed unit. */
+    val classProbabilities: List<ClassProbability> = emptyList(),
 )
 
 /**
@@ -28,6 +31,25 @@ data class LocalLlmUnitClassification(
  *   failures are recorded on the unit rather than aborting the batch.
  */
 object LocalLlmBatchClassifier {
+
+    private const val PREVIEW_SAMPLE_TEXT = "Text to classify."
+
+    /**
+     * What a model of [kind] reads for a Classification Prompt and a short sample text, written by the
+     * same renderers as [classifyUnit]. It fails, as every unit would, if that kind cannot take the prompt.
+     */
+    fun previewPrompt(
+        instructions: String,
+        classes: List<ClassificationPromptClass>,
+        kind: LocalLlmModelKind,
+    ): Result<String> = runCatching {
+        when (kind) {
+            LocalLlmModelKind.DECISION ->
+                DecisionPromptRenderer.render(instructions, classes, PREVIEW_SAMPLE_TEXT).input
+            LocalLlmModelKind.GENERATIVE ->
+                ClassificationPromptRenderer.render(instructions, classes, PREVIEW_SAMPLE_TEXT).toPromptInput()
+        }.fullPrompt
+    }
 
     fun buildPromptInput(
         instructions: String,
@@ -93,6 +115,9 @@ object LocalLlmBatchClassifier {
                     rawOutput = predicted.code.trim(),
                     parseStatus = LlmParseStatus.VALID,
                     wasTruncated = decision.truncated,
+                    classProbabilities = classes.zip(decision.probabilities) { entry, probability ->
+                        ClassProbability(entry.label.trim(), entry.code.trim(), probability)
+                    },
                 )
             }
         }

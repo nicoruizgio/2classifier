@@ -22,6 +22,7 @@ import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.SessionClassificationRepository
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.data.local.AppDatabase
+import com.screen.classifier.domain.ClassProbability
 import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
@@ -237,6 +238,60 @@ class SessionLlmClassificationTest {
             listOf(StoredPrediction("7", "sports", "7"), StoredPrediction("A", "travel", "A")),
             storedPredictions(session, runId),
         )
+    }
+
+    @Test
+    fun decisionModelRunKeepsEveryClassProbabilityInOrderAfterThePromptIsDeleted() = runTest {
+        val session = recordSession("Match report")
+        val prompt = promptRepository.createPrompt(
+            ClassificationPromptDraft(
+                name = "Topics",
+                instructions = "Choose the main topic.",
+                classes = listOf(
+                    ClassificationPromptClass("travel, abroad", "t"),
+                    ClassificationPromptClass("sports: all", "7"),
+                    ClassificationPromptClass("política", "p|1"),
+                ),
+            ),
+        )
+        val engine = FakeDecisionEngine { _, _ -> decided(0.0000123f, 0.7999877f, 0.2f) }
+        val runs = runs(engine)
+        val runId = runs.request(session, ClassifierConfiguration.LocalLlm(engine.modelName, prompt))
+        assertEquals(ClassificationOutcome.Completed, runs.execute(runId))
+
+        promptRepository.deletePrompt(prompt.id)
+
+        assertEquals(
+            listOf(
+                ClassProbability("travel, abroad", "t", 0.0000123f),
+                ClassProbability("sports: all", "7", 0.7999877f),
+                ClassProbability("política", "p|1", 0.2f),
+            ),
+            classificationRepository.getLlmPredictionsForRun(runId).single().classProbabilities,
+        )
+    }
+
+    @Test
+    fun unitsWithoutADecisionHaveNoClassProbabilities() = runTest {
+        val session = recordSession("Unit 1")
+        val generative = RecordingFakeLocalLlmEngine("Qwen3-1.7B-Q8_0.gguf") { _, _ ->
+            LocalLlmGenerationResult.Success("1")
+        }
+        val failing = FakeDecisionEngine { _, _ -> LocalLlmDecisionResult.Failure("The prompt does not fit.") }
+
+        for (engine in listOf(generative, failing)) {
+            val runs = runs(engine)
+            val runId = runs.request(
+                session,
+                ClassifierConfiguration.LocalLlm(engine.modelName, createBinaryPoliticalPrompt()),
+            )
+            assertEquals(ClassificationOutcome.Completed, runs.execute(runId))
+
+            assertEquals(
+                emptyList<ClassProbability>(),
+                classificationRepository.getLlmPredictionsForRun(runId).single().classProbabilities,
+            )
+        }
     }
 
     @Test

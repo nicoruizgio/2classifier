@@ -1,5 +1,7 @@
 package com.screen.classifier.ui
 
+import com.screen.classifier.domain.ClassProbability
+import com.screen.classifier.domain.forCode
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -35,6 +37,16 @@ object SessionFormatters {
             append("${seconds}s")
         }.trim()
     }
+
+    fun formatProbability(probability: Float): String = String.format(Locale.US, "%.2f", probability)
+
+    /** A predicted class as "political (code: 1) · 0.93", without the probability when there is none. */
+    fun formatPrediction(label: String, code: String?, classProbabilities: List<ClassProbability>): String =
+        buildString {
+            append(label)
+            if (!code.isNullOrBlank()) append(" (code: $code)")
+            classProbabilities.forCode(code)?.let { append(" · ${formatProbability(it)}") }
+        }
 
     fun formatFileSize(bytes: Long): String {
         val safeBytes = bytes.coerceAtLeast(0L)
