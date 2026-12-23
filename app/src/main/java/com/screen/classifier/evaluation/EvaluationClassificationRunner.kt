@@ -1,6 +1,5 @@
 package com.screen.classifier.evaluation
 
-import com.screen.classifier.classifier.GbnfGrammarBuilder
 import com.screen.classifier.classifier.LocalLlmBatchClassifier
 import com.screen.classifier.classifier.LocalLlmEngine
 import com.screen.classifier.classifier.LocalLlmGenerateFn
@@ -245,7 +244,6 @@ class EvaluationClassificationRunner(
                 return EvaluationRunOutcome.Failed(datasetId, 0, units.size, message)
             }
 
-        val gbnfGrammar = GbnfGrammarBuilder.buildFromClasses(prompt.classes)
         val generationOptions = LocalLlmGenerationOptions(contextSize = llmContextSize)
 
         // Not cancellable: without the run id, a cancelled run could not be marked cancelled.
@@ -271,7 +269,6 @@ class EvaluationClassificationRunner(
                     instructions = prompt.instructions,
                     classes = prompt.classes,
                     contentUnitText = unit.text,
-                    gbnfGrammar = gbnfGrammar,
                     generate = llmGenerate,
                     options = generationOptions,
                 )
