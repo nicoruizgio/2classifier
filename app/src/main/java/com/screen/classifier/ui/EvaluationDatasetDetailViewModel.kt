@@ -389,6 +389,7 @@ class EvaluationDatasetDetailViewModel(
                         predictedLabel = pred.predictedLabel,
                         rawOutput = pred.rawOutput,
                         parseStatus = pred.parseStatus,
+                        classProbabilities = pred.classProbabilities,
                     )
                 }
                 EvaluationMetricsCalculator.evaluateDiscreteUnits(

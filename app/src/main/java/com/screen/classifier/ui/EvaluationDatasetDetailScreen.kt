@@ -1079,6 +1079,7 @@ private fun EvaluationLabelableUnitCard(
                         predictedCode = llmPrediction.predictedCode,
                         parseStatus = llmPrediction.parseStatus,
                         rawOutput = llmPrediction.rawOutput,
+                        classProbabilities = llmPrediction.classProbabilities,
                     )
                 } else {
                     FlowRow(
@@ -2381,6 +2382,7 @@ private fun MisclassifiedUnitCard(
                         predictedCode = unit.predictedCode,
                         parseStatus = parseStatus,
                         rawOutput = unit.rawOutput,
+                        classProbabilities = unit.classProbabilities,
                     )
                 }
             }

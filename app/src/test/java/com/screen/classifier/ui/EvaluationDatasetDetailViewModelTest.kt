@@ -15,6 +15,7 @@ import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.data.GroundTruthRepository
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.data.local.AppDatabase
+import com.screen.classifier.domain.ClassProbability
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
 import com.screen.classifier.domain.ClassifierBackendType
@@ -676,6 +677,7 @@ class EvaluationDatasetDetailViewModelTest {
                 rawOutput = "1",
                 parseStatus = LlmParseStatus.VALID,
                 processedUnits = 3,
+                classProbabilities = listOf(ClassProbability("politics", "1", 0.6f)),
             )
             // u3: INVALID_OUTPUT with raw LLM text
             evaluationDatasetRepository.recordRunSessionLlmPrediction(
@@ -726,6 +728,10 @@ class EvaluationDatasetDetailViewModelTest {
             assertEquals(units[2].id, fpDrill.drillDownUnits.single().unitId)
             assertEquals("1", fpDrill.drillDownUnits.single().predictedCode)
             assertEquals("1", fpDrill.drillDownUnits.single().rawOutput)
+            assertEquals(
+                listOf(ClassProbability("politics", "1", 0.6f)),
+                fpDrill.drillDownUnits.single().classProbabilities,
+            )
             assertEquals(LlmParseStatus.VALID, fpDrill.drillDownUnits.single().parseStatus)
             assertEquals(1, fpDrill.drillDownInvalidCount)
 
@@ -735,6 +741,7 @@ class EvaluationDatasetDetailViewModelTest {
             assertEquals(1, invalidDrill.drillDownUnits.size)
             assertEquals(units[3].id, invalidDrill.drillDownUnits.single().unitId)
             assertEquals("I think it might be political?", invalidDrill.drillDownUnits.single().rawOutput)
+            assertTrue(invalidDrill.drillDownUnits.single().classProbabilities.isEmpty())
             assertEquals(LlmParseStatus.INVALID_OUTPUT, invalidDrill.drillDownUnits.single().parseStatus)
 
             // Search inside invalid drill-down matches raw LLM output
@@ -986,6 +993,61 @@ class EvaluationDatasetDetailViewModelTest {
             vm.selectRun(emptyRunId)
             vm.uiState.first { it.selectedRun?.id == emptyRunId }
             Unit
+        }
+    }
+
+    @Test
+    fun drillDownShowsClassProbabilitiesAndMetricsUseTheMostProbableClass() = runBlocking {
+        withTimeout(10_000L) {
+            val datasetId = evaluationDatasetRepository.importDataset(
+                name = "Topics",
+                sourceFileName = "topics.csv",
+                parsed = ParsedEvaluationDataset(
+                    units = listOf(ParsedEvaluationUnit(0, "Match postponed after vote", listOf("sports"))),
+                    candidateLabels = listOf("politics", "sports"),
+                ),
+            )
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Topics",
+                    instructions = "Choose the topic.",
+                    classes = listOf(
+                        ClassificationPromptClass("politics", "1"),
+                        ClassificationPromptClass("sports", "2"),
+                        ClassificationPromptClass("other", "3"),
+                    ),
+                ),
+            )
+            val runId = evaluationDatasetRepository.createLlmRun(datasetId, "d1-2B-Q4_0.gguf", prompt, totalUnits = 1)
+            // The most probable class is below the 0.95 threshold set below
+            val probabilities = listOf(
+                ClassProbability("politics", "1", 0.4f),
+                ClassProbability("sports", "2", 0.35f),
+                ClassProbability("other", "3", 0.25f),
+            )
+            evaluationDatasetRepository.recordRunLlmPrediction(
+                runId = runId,
+                datasetId = datasetId,
+                unitId = evaluationDatasetRepository.getUnits(datasetId).single().id,
+                predictedCode = "1",
+                predictedLabel = "politics",
+                rawOutput = "1",
+                parseStatus = LlmParseStatus.VALID,
+                processedUnits = 1,
+                classProbabilities = probabilities,
+            )
+            evaluationDatasetRepository.markRunCompleted(runId, datasetId, 1)
+
+            val vm = createDetailViewModel(datasetId)
+            vm.updateConfidenceThreshold(0.95f)
+            vm.openErrorDrillDown(ConfusionOutcome.FALSE_POSITIVE, "politics")
+            val state = vm.uiState.first {
+                it.confidenceThreshold == 0.95f && it.drillDown != null && it.summary?.evaluatedUnitCount == 1
+            }
+
+            assertEquals(1, state.summary!!.perLabel.first { it.label == "politics" }.fp)
+            assertEquals(1, state.summary.perLabel.first { it.label == "sports" }.fn)
+            assertEquals(probabilities, state.drillDownUnits.single().classProbabilities)
         }
     }
 

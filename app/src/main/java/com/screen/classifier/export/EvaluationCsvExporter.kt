@@ -1,6 +1,8 @@
 package com.screen.classifier.export
 
 import com.screen.classifier.data.EvaluationDatasetRepository
+import com.screen.classifier.domain.ClassProbability
+import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.DiscretePredictedGroundTruthUnit
 import com.screen.classifier.domain.EvaluationDataset
 import com.screen.classifier.domain.EvaluationMetricsCalculator
@@ -9,7 +11,9 @@ import com.screen.classifier.domain.EvaluationSummaryMetrics
 import com.screen.classifier.domain.EvaluationUnitOutcome
 import com.screen.classifier.domain.LlmParseStatus
 import com.screen.classifier.domain.ScoredGroundTruthUnit
+import com.screen.classifier.domain.forCode
 import java.io.OutputStream
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -34,6 +38,7 @@ data class EvaluationLlmPredictionExportUnit(
     val predictedLabel: String?,
     val rawOutput: String?,
     val parseStatus: LlmParseStatus?,
+    val classProbabilities: List<ClassProbability>,
 )
 
 /**
@@ -71,7 +76,7 @@ class EvaluationCsvExporter(
         if (run.isLlm) {
             val (_, units) = loadDatasetAndLlmExportUnits(datasetId, runId)
             return formatLlmPredictionsCsv(
-                candidateLabels = run.effectiveLabels,
+                classes = run.promptClasses,
                 units = units,
                 negativeClassLabel = run.negativeClassLabel,
             )
@@ -157,7 +162,7 @@ class EvaluationCsvExporter(
         if (run.isLlm) {
             val (_, units) = loadDatasetAndLlmExportUnits(datasetId, runId)
             val csv = formatLlmPredictionsCsv(
-                candidateLabels = run.effectiveLabels,
+                classes = run.promptClasses,
                 units = units,
                 negativeClassLabel = run.negativeClassLabel,
             )
@@ -307,6 +312,7 @@ class EvaluationCsvExporter(
                     predictedLabel = prediction?.predictedLabel,
                     rawOutput = prediction?.rawOutput,
                     parseStatus = prediction?.parseStatus,
+                    classProbabilities = prediction?.classProbabilities.orEmpty(),
                 )
             }
         } else {
@@ -324,6 +330,7 @@ class EvaluationCsvExporter(
                     predictedLabel = prediction?.predictedLabel,
                     rawOutput = prediction?.rawOutput,
                     parseStatus = prediction?.parseStatus,
+                    classProbabilities = prediction?.classProbabilities.orEmpty(),
                 )
             }
         }
@@ -387,6 +394,7 @@ class EvaluationCsvExporter(
             "threshold",
         )
 
+        /** Followed by one probability column for each class. */
         val LLM_PREDICTIONS_COLUMNS: List<String> = listOf(
             "unit_id",
             "row_index",
@@ -397,6 +405,7 @@ class EvaluationCsvExporter(
             "raw_output",
             "parse_status",
             "outcomes",
+            "predicted_probability",
         )
 
         val SUMMARY_COLUMNS: List<String> = listOf(
@@ -659,12 +668,12 @@ class EvaluationCsvExporter(
         }
 
         fun formatLlmPredictionsCsv(
-            candidateLabels: List<String>,
+            classes: List<ClassificationPromptClass>,
             units: List<EvaluationLlmPredictionExportUnit>,
             negativeClassLabel: String? = null,
         ): String {
             val evaluatedResult = EvaluationMetricsCalculator.evaluateDiscreteUnits(
-                candidateLabels = candidateLabels,
+                candidateLabels = classes.map { it.label },
                 units = units
                     .filter { it.isLabeled && it.parseStatus != null }
                     .map { unit ->
@@ -685,7 +694,9 @@ class EvaluationCsvExporter(
                 evaluatedResult.unitOutcomes.associateBy { it.unitId }
 
             val sb = StringBuilder()
-            sb.append(LLM_PREDICTIONS_COLUMNS.joinToString(","))
+            val probabilityClasses = resolveProbabilityClasses(classes, units)
+            val header = LLM_PREDICTIONS_COLUMNS + probabilityColumnNames(probabilityClasses)
+            sb.append(header.joinToString(",") { SessionCsvExporter.escapeCsvField(it) })
             sb.append('\n')
 
             for (unit in units) {
@@ -712,13 +723,45 @@ class EvaluationCsvExporter(
                     unit.rawOutput.orEmpty(),
                     unit.parseStatus?.name.orEmpty(),
                     outcomes,
-                )
+                    formatRawProbability(unit.classProbabilities.forCode(unit.predictedCode)),
+                ) + probabilityClasses.map { entry ->
+                    formatRawProbability(
+                        unit.classProbabilities
+                            .firstOrNull { it.label == entry.label && it.code == entry.code }
+                            ?.probability,
+                    )
+                }
                 sb.append(row.joinToString(",") { SessionCsvExporter.escapeCsvField(it) })
                 sb.append('\n')
             }
 
             return sb.toString()
         }
+
+        /**
+         * The classes that get a probability column. Stored probabilities name their own classes, so those
+         * come first; a run without any still gets the (blank) columns of its Classification Prompt.
+         */
+        private fun resolveProbabilityClasses(
+            classes: List<ClassificationPromptClass>,
+            units: List<EvaluationLlmPredictionExportUnit>,
+        ): List<ClassificationPromptClass> = units
+            .flatMap { it.classProbabilities }
+            .map { ClassificationPromptClass(label = it.label, code = it.code) }
+            .distinct()
+            .ifEmpty { classes }
+
+        /** Named after the label. When labels repeat, ignoring case, every name also has the output code. */
+        private fun probabilityColumnNames(classes: List<ClassificationPromptClass>): List<String> {
+            val labelsAreUnique = classes.distinctBy { it.label.lowercase(Locale.ROOT) }.size == classes.size
+            return classes.map { entry ->
+                if (labelsAreUnique) "probability_${entry.label}" else "probability_${entry.label} (code: ${entry.code})"
+            }
+        }
+
+        /** Unrounded, with a decimal point in every locale and no exponent. Blank when there is none. */
+        private fun formatRawProbability(probability: Float?): String =
+            probability?.let { BigDecimal(it.toString()).stripTrailingZeros().toPlainString() }.orEmpty()
 
         fun formatLlmSummaryMetricsCsv(
             dataset: EvaluationDataset,
