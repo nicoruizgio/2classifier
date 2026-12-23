@@ -32,6 +32,25 @@ data class LocalLlmUnitClassification(
  */
 object LocalLlmBatchClassifier {
 
+    private const val PREVIEW_SAMPLE_TEXT = "Text to classify."
+
+    /**
+     * What a model of [kind] reads for a Classification Prompt and a short sample text, written by the
+     * same renderers as [classifyUnit]. It fails, as every unit would, if that kind cannot take the prompt.
+     */
+    fun previewPrompt(
+        instructions: String,
+        classes: List<ClassificationPromptClass>,
+        kind: LocalLlmModelKind,
+    ): Result<String> = runCatching {
+        when (kind) {
+            LocalLlmModelKind.DECISION ->
+                DecisionPromptRenderer.render(instructions, classes, PREVIEW_SAMPLE_TEXT).input
+            LocalLlmModelKind.GENERATIVE ->
+                ClassificationPromptRenderer.render(instructions, classes, PREVIEW_SAMPLE_TEXT).toPromptInput()
+        }.fullPrompt
+    }
+
     fun buildPromptInput(
         instructions: String,
         classes: List<ClassificationPromptClass>,
