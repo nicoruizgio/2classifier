@@ -20,6 +20,8 @@ Run every command from the root of your checkout or worktree.
 
 These run on the JVM and never compile the C++ code, so a pass says nothing about the native build.
 
+Static analysis, which checks for swallowed coroutine cancellation: `./gradlew :detekt-rules:test :app:detektDebug`.
+
 ## Native build
 
 Prerequisites:
