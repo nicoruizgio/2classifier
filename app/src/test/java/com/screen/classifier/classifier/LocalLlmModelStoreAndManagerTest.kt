@@ -49,6 +49,26 @@ class LocalLlmModelStoreAndManagerTest {
     }
 
     @Test
+    fun `a model file without a usable name is stored under the recommended Q8_0 file name`() {
+        val store = LocalLlmModelStore(tempFolder.newFolder("llm_models"))
+
+        store.importStream(ByteArrayInputStream(byteArrayOf(1, 2, 3)), targetFileName = "")
+
+        assertEquals("Qwen3-1.7B-Q8_0.gguf", store.snapshot.value.ggufModel?.name)
+    }
+
+    @Test
+    fun `any other gguf file imports under its own name`() {
+        val store = LocalLlmModelStore(tempFolder.newFolder("llm_models"))
+
+        listOf("Qwen3-1.7B-Q4_K_M.gguf", "some-other-model.gguf").forEach { name ->
+            store.importStream(ByteArrayInputStream(byteArrayOf(1, 2, 3)), targetFileName = name)
+
+            assertEquals(name, store.snapshot.value.ggufModel?.name)
+        }
+    }
+
+    @Test
     fun `LocalLlmManager transitions across lifecycle states and auto-loads on generate`() = runTest {
         val store = LocalLlmModelStore(tempFolder.newFolder("llm_mgr"))
         var closedCount = 0
