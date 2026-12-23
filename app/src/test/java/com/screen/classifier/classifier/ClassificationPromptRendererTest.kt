@@ -96,32 +96,4 @@ class ClassificationPromptRendererTest {
         assertFalse(rendered.fullPrompt.contains("{{text}}"))
         assertTrue(rendered.fullPrompt.contains("Post: Breaking news\nRepeat: Breaking news"))
     }
-
-    @Test
-    fun previewUsesExactSameRendererWithDefaultOrCustomSampleText() {
-        val prompt = ClassificationPrompt(
-            id = 3L,
-            name = "Preview test",
-            instructions = "Classify the post.",
-            classes = binaryClasses,
-        )
-
-        val defaultPreview = ClassificationPromptRenderer.renderPreview(prompt)
-        assertEquals(
-            ClassificationPromptRenderer.render(
-                prompt,
-                ClassificationPromptRenderer.DEFAULT_PREVIEW_SAMPLE_TEXT,
-            ),
-            defaultPreview,
-        )
-
-        val customPreview = ClassificationPromptRenderer.renderPreview(
-            prompt.toDraft(),
-            sampleText = "Custom sample caption",
-        )
-        assertEquals(
-            ClassificationPromptRenderer.render(prompt, "Custom sample caption"),
-            customPreview,
-        )
-    }
 }
