@@ -1,6 +1,11 @@
 package com.screen.classifier.classifier
 
+import ai.onnxruntime.OrtSession
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -8,6 +13,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Focused integration tests exercising the REAL ONNX Runtime + [SentencePieceTokenizer] adapter
@@ -97,6 +104,42 @@ class OnnxZeroShotClassifierIntegrationTest {
                 assertTrue("Expected ES non-political < 0.15, got $esNonPolitical", esNonPolitical < 0.15f)
             }
         }
+
+    @Test
+    fun `close during classify lets the running classification finish on a live session`() = runTest {
+        val pieces = listOf("[PAD]", "[CLS]", "[SEP]", "[UNK]").map {
+            SentencePieceTokenizerTest.Companion.TestPiece(it, 0f, SentencePieceTokenizer.TYPE_CONTROL)
+        } + SentencePieceTokenizerTest.Companion.TestPiece("\u2581politics", -1.0f)
+        val spmFile = File(tempFolder.root, "spm.model").apply {
+            writeBytes(SentencePieceTokenizerTest.buildTestSentencePieceProto(pieces))
+        }
+        val onnxFile = File(tempFolder.root, "tiny_nli.onnx").apply {
+            writeBytes(buildTinyNliOnnxModel(vocabSize = pieces.size, weights = FloatArray(pieces.size * 3)))
+        }
+        val inferenceThread = AtomicReference<Thread>()
+        val executor = Executors.newSingleThreadExecutor { task -> Thread(task).also(inferenceThread::set) }
+
+        executor.asCoroutineDispatcher().use { dispatcher ->
+            val classifier = OnnxZeroShotClassifier.load(onnxFile, spmFile, inferenceDispatcher = dispatcher)
+            // One inference per label: enough of them that close() lands in the middle.
+            val labels = List(20_000) { "politics" }
+            val running = async(Dispatchers.Default) {
+                classifier.classify("politics", labels, ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE)
+            }
+            while (running.isActive &&
+                inferenceThread.get()?.stackTrace.orEmpty().none { it.className == OrtSession::class.java.name }
+            ) {
+                Thread.onSpinWait()
+            }
+
+            classifier.close()
+
+            assertEquals(labels.size, running.await().scores.size)
+            classifier.close()
+            val afterClose = runCatching { classifier.classify("politics", listOf("politics")) }
+            assertTrue("Got $afterClose", afterClose.exceptionOrNull() is IllegalStateException)
+        }
+    }
 
     /**
      * Full-model integration test against the exported INT8 `MoritzLaurer/mDeBERTa-v3-base-mnli-xnli`
