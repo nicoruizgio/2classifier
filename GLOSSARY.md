@@ -32,6 +32,10 @@ _Avoid_: Test set, CSV, ground truth file
 A reusable researcher-defined configuration for local LLM classification, consisting of prompt instructions and a mutually exclusive mapping of class labels to output codes (for example, `political: 1, non-political: 2`).
 _Avoid_: Codebook, prompt template, prompt profile
 
+**Classification Run**:
+A single execution of a classifier (either ONNX zero-shot or local LLM with a **Classification Prompt**) over the units of a **Session** or an **Evaluation Dataset**. It exists from the moment the researcher requests it, and its classifier configuration is fixed from then on.
+_Avoid_: Job, classification job, session run
+
 **Evaluation Run**:
-A single timestamped execution of a classifier (either ONNX zero-shot or local LLM with a **Classification Prompt**) against an **Evaluation Dataset**, storing its own predictions so multiple runs can be compared without overwriting one another.
+A **Classification Run** against an **Evaluation Dataset**, storing its own predictions so multiple runs can be compared without overwriting one another.
 _Avoid_: Benchmark attempt, score snapshot

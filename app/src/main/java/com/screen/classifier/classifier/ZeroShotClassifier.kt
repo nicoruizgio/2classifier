@@ -14,6 +14,12 @@ data class ZeroShotClassificationResult(
         scores.firstOrNull { it.label == label }?.probability
 }
 
+typealias ZeroShotClassifyFn = suspend (
+    text: String,
+    candidateLabels: List<String>,
+    hypothesisTemplate: String,
+) -> Result<ZeroShotClassificationResult>
+
 interface ZeroShotClassifier : AutoCloseable {
     suspend fun classify(
         text: String,

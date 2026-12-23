@@ -5,8 +5,8 @@ import com.screen.classifier.classifier.LocalLlmBatchClassifier
 import com.screen.classifier.classifier.LocalLlmEngine
 import com.screen.classifier.classifier.LocalLlmGenerateFn
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
-import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.classifier.ZeroShotClassifier
+import com.screen.classifier.classifier.ZeroShotClassifyFn
 import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.domain.ClassificationPrompt
@@ -35,12 +35,6 @@ sealed interface EvaluationRunOutcome {
         val runId: Long? = null,
     ) : EvaluationRunOutcome
 }
-
-typealias ZeroShotClassifyFn = suspend (
-    text: String,
-    candidateLabels: List<String>,
-    hypothesisTemplate: String,
-) -> Result<ZeroShotClassificationResult>
 
 /**
  * Runs on-device classification (ONNX zero-shot or Local LLM with a Classification Prompt)

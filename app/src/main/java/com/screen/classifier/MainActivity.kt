@@ -268,7 +268,7 @@ class MainActivity : ComponentActivity() {
                                         sessionRepository = app.sessionRepository,
                                         contentUnitRepository = app.contentUnitRepository,
                                         classificationRepository = app.sessionClassificationRepository,
-                                        workScheduler = app.sessionClassificationScheduler,
+                                        classificationRuns = app.sessionClassificationRuns,
                                         classifierManager = app.classifierManager,
                                         csvExporter = app.sessionCsvExporter,
                                         localLlmManager = app.localLlmManager,

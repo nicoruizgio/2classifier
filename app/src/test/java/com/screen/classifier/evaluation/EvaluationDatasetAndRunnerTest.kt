@@ -6,6 +6,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.workDataOf
+import com.screen.classifier.classification.ClassifierConfiguration
+import com.screen.classifier.classification.insertCompletedRun
+import com.screen.classifier.classification.scores
 import com.screen.classifier.classifier.LabelScore
 import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.classifier.ZeroShotClassifier
@@ -18,6 +21,7 @@ import com.screen.classifier.domain.Clock
 import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.ParsedContentUnit
+import com.screen.classifier.session.SessionRunStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
@@ -392,10 +396,7 @@ class EvaluationDatasetAndRunnerTest {
     fun sessionBackedDatasetScoresAreIsolatedFromSessionTabAndOtherEvaluationDatasets() = runTest {
         val sessionRepo = SessionRepository(database.sessionDao())
         val contentUnitRepo = ContentUnitRepository(database.contentUnitDao())
-        val sessionClassificationRepo = SessionClassificationRepository(
-            dao = database.sessionClassificationDao(),
-            clock = fakeClock,
-        )
+        val sessionClassificationRepo = SessionClassificationRepository(database.sessionClassificationDao())
 
         val session = sessionRepo.startSession(1_700_000_000_000L)
         contentUnitRepo.recordContentUnits(
@@ -408,22 +409,19 @@ class EvaluationDatasetAndRunnerTest {
         val unit = contentUnitRepo.getContentUnitsForSession(session.id).single()
 
         // 1. Sessions tab classification run persists score 0.95 for "politics"
-        val sessionRunId = sessionClassificationRepo.createQueuedRun(
-            sessionId = session.id,
-            modelName = "test-model",
-            hypothesisTemplate = ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE,
-            labels = listOf("politics"),
-            totalUnits = 1,
+        val sessionRunId = SessionRunStore(
+            database.sessionClassificationDao(),
+            contentUnitRepo,
+            fakeClock,
+        ).insertCompletedRun(
+            targetId = session.id,
+            configuration = ClassifierConfiguration.ZeroShot(
+                modelName = "test-model",
+                candidateLabels = listOf("politics"),
+                hypothesisTemplate = ZeroShotClassifier.DEFAULT_HYPOTHESIS_TEMPLATE,
+            ),
+            results = mapOf(unit.id to scores("politics" to 0.95f)),
         )
-        sessionClassificationRepo.markRunRunning(sessionRunId, totalUnits = 1)
-        sessionClassificationRepo.recordUnitScores(
-            runId = sessionRunId,
-            sessionId = session.id,
-            contentUnitId = unit.id,
-            scores = listOf(LabelScore("politics", 0.95f)),
-            processedUnitsCount = 1,
-        )
-        sessionClassificationRepo.markRunCompleted(sessionRunId, processedUnits = 1, totalUnits = 1)
 
         // 2. Two Session-backed Evaluation Datasets over the same Session
         val datasetA = repository.createSessionDataset(

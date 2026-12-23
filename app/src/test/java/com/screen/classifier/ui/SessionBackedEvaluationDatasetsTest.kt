@@ -3,6 +3,8 @@ package com.screen.classifier.ui
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.screen.classifier.classification.ClassifierConfiguration
+import com.screen.classifier.classification.scores
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.LabelScore
 import com.screen.classifier.classifier.LocalModelStore
@@ -18,6 +20,8 @@ import com.screen.classifier.domain.EvaluationDatasetSourceType
 import com.screen.classifier.domain.ParsedContentUnit
 import com.screen.classifier.evaluation.EvaluationWorkScheduler
 import com.screen.classifier.export.EvaluationCsvExporter
+import com.screen.classifier.session.SessionRunStore
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -36,7 +40,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -66,10 +69,7 @@ class SessionBackedEvaluationDatasetsTest {
         fakeClock = FakeClock(1_700_000_000_000L)
         sessionRepository = SessionRepository(database.sessionDao())
         contentUnitRepository = ContentUnitRepository(database.contentUnitDao())
-        sessionClassificationRepository = SessionClassificationRepository(
-            dao = database.sessionClassificationDao(),
-            clock = fakeClock,
-        )
+        sessionClassificationRepository = SessionClassificationRepository(database.sessionClassificationDao())
         groundTruthRepository = GroundTruthRepository(
             groundTruthDao = database.contentUnitGroundTruthDao(),
             contentUnitRepository = contentUnitRepository,
@@ -122,19 +122,25 @@ class SessionBackedEvaluationDatasetsTest {
             groundTruthRepository.setLabels(s1.id, s1Units[0].id, listOf("politics"))
 
             // Latest classification runs on s1 and s2
-            sessionClassificationRepository.createQueuedRun(
-                sessionId = s1.id,
-                modelName = "mdeberta",
-                hypothesisTemplate = "This text is about {}.",
-                labels = listOf("politics", "economy"),
+            val sessionRunStore =
+                SessionRunStore(database.sessionClassificationDao(), contentUnitRepository, fakeClock)
+            sessionRunStore.createQueuedRun(
+                targetId = s1.id,
+                configuration = ClassifierConfiguration.ZeroShot(
+                    modelName = "mdeberta",
+                    candidateLabels = listOf("politics", "economy"),
+                    hypothesisTemplate = "This text is about {}.",
+                ),
                 totalUnits = 2,
             )
             fakeClock.advanceBy(1_000L)
-            sessionClassificationRepository.createQueuedRun(
-                sessionId = s2.id,
-                modelName = "mdeberta",
-                hypothesisTemplate = "This text is about {}.",
-                labels = listOf("climate"),
+            sessionRunStore.createQueuedRun(
+                targetId = s2.id,
+                configuration = ClassifierConfiguration.ZeroShot(
+                    modelName = "mdeberta",
+                    candidateLabels = listOf("climate"),
+                    hypothesisTemplate = "This text is about {}.",
+                ),
                 totalUnits = 1,
             )
 
