@@ -10,6 +10,10 @@ pluginManagement {
         mavenCentral()
         gradlePluginPortal()
     }
+    val detektVersion: String by settings
+    plugins {
+        id("dev.detekt") version detektVersion
+    }
 }
 
 dependencyResolutionManagement {

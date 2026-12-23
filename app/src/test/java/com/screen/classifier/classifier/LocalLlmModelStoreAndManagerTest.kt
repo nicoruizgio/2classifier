@@ -1,7 +1,9 @@
 package com.screen.classifier.classifier
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -229,5 +231,52 @@ class LocalLlmModelStoreAndManagerTest {
         } catch (expected: CancellationException) {
             assertEquals("Generate cancelled", expected.message)
         }
+    }
+
+    @Test
+    fun `LocalLlmManager closes a model that finishes loading after the load was cancelled`() = runTest {
+        val store = LocalLlmModelStore(tempFolder.newFolder("llm_mgr_cancel_running_load"))
+        store.importStream(ByteArrayInputStream(byteArrayOf(1, 2, 3)), "qwen3.gguf")
+
+        var whileLoading: () -> Unit = {}
+        var loadedCount = 0
+        var closedCount = 0
+        val manager = LocalLlmManager(
+            modelStore = store,
+            loader = { file, ctxSize ->
+                whileLoading()
+                loadedCount++
+                object : LocalLlmEngine {
+                    override val modelName: String = file.name
+                    override val contextSize: Int = ctxSize
+                    override suspend fun generate(
+                        input: LocalLlmPromptInput,
+                        gbnfGrammar: String?,
+                        options: LocalLlmGenerationOptions,
+                    ): LocalLlmGenerationResult = error("Not used")
+
+                    override fun close() {
+                        closedCount++
+                    }
+                }
+            },
+        )
+
+        val load = async(start = CoroutineStart.LAZY) { manager.loadModel() }
+        whileLoading = { load.cancel(CancellationException("Load cancelled")) }
+        try {
+            load.await()
+            fail("Expected CancellationException from loadModel()")
+        } catch (expected: CancellationException) {
+            assertEquals("Load cancelled", expected.message)
+        }
+        assertEquals(1, loadedCount)
+        assertEquals(1, closedCount)
+        assertEquals(LocalLlmStatus.ReadyToLoad("qwen3.gguf", 3L), manager.status.value)
+
+        whileLoading = {}
+        assertTrue(manager.loadModel().isSuccess)
+        assertTrue(manager.status.value is LocalLlmStatus.Loaded)
+        assertEquals(1, closedCount)
     }
 }

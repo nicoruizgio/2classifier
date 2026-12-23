@@ -103,7 +103,16 @@ if [[ "${SETUP_LLAMACPP}" == "true" ]]; then
     git init --quiet "${LLAMA_DIR}"
   fi
 
+  # Empty when nothing has been checked out yet.
+  LLAMA_HEAD="$(llama_git rev-parse --quiet --verify HEAD || true)"
+
   LOCAL_CHANGES="$(llama_git status --porcelain --untracked-files=normal)"
+  if [[ -n "${LOCAL_CHANGES}" && -z "${LLAMA_HEAD}" ]]; then
+    echo "Error: ${LLAMA_DIR} has files but no commit checked out." >&2
+    echo "An earlier setup was probably interrupted. Nothing was changed." >&2
+    echo "Delete that directory, after moving out any files of your own, then run setup again." >&2
+    exit 1
+  fi
   if [[ -n "${LOCAL_CHANGES}" ]]; then
     echo "Error: llama.cpp has local changes in ${LLAMA_DIR}:" >&2
     echo "${LOCAL_CHANGES}" >&2
@@ -111,8 +120,6 @@ if [[ "${SETUP_LLAMACPP}" == "true" ]]; then
     exit 1
   fi
 
-  # Empty when nothing has been checked out yet.
-  LLAMA_HEAD="$(llama_git rev-parse --quiet --verify HEAD || true)"
   if [[ "${LLAMA_HEAD}" == "${LLAMA_CPP_PIN}" ]]; then
     echo "llama.cpp is already at the pinned commit ${LLAMA_CPP_PIN}"
   else
@@ -128,7 +135,8 @@ if [[ "${SETUP_LLAMACPP}" == "true" ]]; then
 
     if [[ -n "${LLAMA_HEAD}" ]]; then
       # Commits made on a detached HEAD would become unreachable: keep them on a branch.
-      if [[ -z "$(llama_git for-each-ref --contains "${LLAMA_HEAD}")" ]]; then
+      # Other refs do not count: dropping a stash, for example, would lose the commit.
+      if [[ -z "$(llama_git for-each-ref --contains "${LLAMA_HEAD}" refs/heads refs/remotes refs/tags refs/setup)" ]]; then
         llama_git branch "before-setup-${LLAMA_HEAD:0:12}" "${LLAMA_HEAD}"
       fi
       echo "Moving llama.cpp from ${LLAMA_HEAD}"

@@ -162,6 +162,154 @@ class SwallowedCancellationTest(private val env: KotlinEnvironmentContainer) {
     )
 
     @Test
+    fun `reports a break, continue or other exception that skips the rethrow`() = assertReportedAt(
+        4, 8, 12,
+        snippet = """
+        suspend fun load(items: List<Long>, skip: Boolean) {
+            for (item in items) {
+                try { delay(item) }
+                catch (t: Throwable) {
+                    if (skip) continue
+                    throw t
+                }
+                try { delay(item) } catch (t: Throwable) {
+                    if (skip) break
+                    throw t
+                }
+                try { delay(item) } catch (t: Throwable) {
+                    if (skip) throw IllegalArgumentException(t)
+                    throw t
+                }
+            }
+        }
+        """,
+    )
+
+    @Test
+    fun `allows a break or continue inside the clean-up`() = assertAllowed(
+        """
+        suspend fun load(files: List<java.io.File>) {
+            try { delay(1) } catch (t: Throwable) {
+                for (file in files) {
+                    if (!file.exists()) continue
+                    if (!file.delete()) break
+                }
+                throw t
+            }
+        }
+        """,
+    )
+
+    @Test
+    fun `allows a when that rethrows cancellation`() = assertAllowed(
+        """
+        suspend fun withSubject(): String? =
+            try { delay(1); "done" } catch (t: Throwable) {
+                when (t) {
+                    is java.io.IOException -> null
+                    is CancellationException -> throw t
+                    else -> t.message
+                }
+            }
+        suspend fun withoutSubject(): String? {
+            try { delay(1) } catch (t: Throwable) {
+                return when {
+                    t is CancellationException -> throw t
+                    else -> t.message
+                }
+            }
+            return null
+        }
+        """,
+    )
+
+    @Test
+    fun `reports a when that rethrows only some cancellations`() = assertReportedAt(
+        2, 8, 14,
+        snippet = """
+        suspend fun load(verbose: Boolean) {
+            try { delay(1) } catch (t: Throwable) {
+                when (t) {
+                    is TimeoutCancellationException -> throw t
+                    else -> println(t)
+                }
+            }
+            try { delay(1) } catch (t: Throwable) {
+                when (t) {
+                    is CancellationException if verbose -> throw t
+                    else -> println(t)
+                }
+            }
+            try { delay(1) } catch (t: Throwable) {
+                when (t) {
+                    is TimeoutCancellationException -> println(t)
+                    is CancellationException -> throw t
+                }
+            }
+        }
+        """,
+    )
+
+    @Test
+    fun `allows a rethrow in the else of a negated check`() = assertAllowed(
+        """
+        suspend fun load() {
+            try { delay(1) } catch (t: Throwable) {
+                if (t !is CancellationException) { println(t) } else { throw t }
+            }
+        }
+        """,
+    )
+
+    @Test
+    fun `allows an if whose branches both rethrow`() = assertAllowed(
+        """
+        suspend fun load(verbose: Boolean) {
+            try { delay(1) } catch (t: Throwable) {
+                if (verbose) { println(t); throw t } else throw t
+            }
+        }
+        """,
+    )
+
+    @Test
+    fun `allows a rethrow in the finally of the clean-up`() = assertAllowed(
+        """
+        suspend fun load(file: java.io.Closeable) {
+            try { delay(1) } catch (t: Throwable) {
+                try { file.close() } finally { throw t }
+            }
+        }
+        """,
+    )
+
+    @Test
+    fun `reports a rethrow that a nested catch may swallow`() = assertReportedAt(
+        2,
+        snippet = """
+        suspend fun load() {
+            try { delay(1) } catch (t: Throwable) {
+                try { throw t } catch (e: Exception) { println(e) }
+            }
+        }
+        """,
+    )
+
+    /** It throws only if this coroutine is cancelled, not when, say, an awaited one was. */
+    @Test
+    fun `reports ensureActive in place of a rethrow`() = assertReportedAt(
+        2,
+        snippet = """
+        suspend fun load(other: Deferred<Unit>) {
+            try { other.await() } catch (t: Throwable) {
+                currentCoroutineContext().ensureActive()
+                println(t)
+            }
+        }
+        """,
+    )
+
+    @Test
     fun `reports cancellation replaced by another exception`() = assertReportedAt(
         3,
         snippet = """
@@ -185,6 +333,17 @@ class SwallowedCancellationTest(private val env: KotlinEnvironmentContainer) {
         }
         suspend fun context() {
             runCatching { coroutineContext.ensureActive() }
+        }
+        """,
+    )
+
+    @Test
+    fun `allows runCatching whose failure is rethrown at once`() = assertReportedAt(
+        3,
+        snippet = """
+        suspend fun load() {
+            runCatching { delay(1) }.getOrThrow()
+            runCatching { delay(1) }.getOrNull()
         }
         """,
     )

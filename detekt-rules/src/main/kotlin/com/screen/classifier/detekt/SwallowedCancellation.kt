@@ -19,26 +19,37 @@ import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCatchClause
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtContinueExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExperimentalApi
 import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtExpressionWithLabel
 import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtIsExpression
 import org.jetbrains.kotlin.psi.KtLabeledExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtLoopExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtOperationExpression
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtTryExpression
+import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.KtValueArgument
+import org.jetbrains.kotlin.psi.KtWhenConditionIsPattern
+import org.jetbrains.kotlin.psi.KtWhenConditionWithExpression
+import org.jetbrains.kotlin.psi.KtWhenEntry
+import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.psiUtil.anyDescendantOfType
+import org.jetbrains.kotlin.psi.psiUtil.getQualifiedExpressionForSelectorOrThis
 import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 import org.jetbrains.kotlin.psi.psiUtil.parents
 
@@ -47,8 +58,12 @@ import org.jetbrains.kotlin.psi.psiUtil.parents
  * `CancellationException` that call throws when its coroutine is cancelled.
  *
  * A catch is allowed when it always rethrows what it caught, or at least rethrows cancellation with
- * `if (e is CancellationException) throw e`. Cleaning up first is fine. That is the difference from
- * detekt's own `SuspendFunSwallowedCancellation`, which rejects any work before the rethrow.
+ * `if (e is CancellationException) throw e` or the same check in a `when`. Cleaning up first is fine.
+ * That is the difference from detekt's own `SuspendFunSwallowedCancellation`, which rejects any work
+ * before the rethrow.
+ *
+ * `ensureActive()` does not count as a rethrow. It throws only if this coroutine is cancelled, so
+ * cancellation from elsewhere, such as an awaited coroutine, would still be handled as a failure.
  */
 class SwallowedCancellation(config: Config) :
     Rule(config, "Coroutine cancellation is caught and not rethrown."),
@@ -75,7 +90,7 @@ class SwallowedCancellation(config: Config) :
             expression.resolveToCall()?.successfulFunctionCallOrNull()?.symbol?.callableId == RUN_CATCHING
         }
         val block = expression.valueArguments.lastOrNull()?.getArgumentExpression() as? KtLambdaExpression
-        if (isRunCatching && block?.bodyExpression?.containsSuspendingCall() == true) {
+        if (isRunCatching && !expression.rethrowsFailure() && block?.bodyExpression?.containsSuspendingCall() == true) {
             report(
                 Finding(
                     Entity.from(callee),
@@ -86,6 +101,13 @@ class SwallowedCancellation(config: Config) :
         }
     }
 
+    /** True for `runCatching { }.getOrThrow()`. */
+    private fun KtCallExpression.rethrowsFailure(): Boolean {
+        val result = getQualifiedExpressionForSelectorOrThis()
+        val next = (result.parent as? KtQualifiedExpression)?.takeIf { it.receiverExpression == result }
+        return (next?.selectorExpression as? KtCallExpression)?.calleeExpression?.text == "getOrThrow"
+    }
+
     private fun KtCatchClause.catchesCancellation(): Boolean {
         val typeReference = catchParameter?.typeReference ?: return false
         return analyze(typeReference) {
@@ -93,27 +115,79 @@ class SwallowedCancellation(config: Config) :
         }
     }
 
-    private fun KtCatchClause.rethrowsCancellation(): Boolean {
-        val statements = (catchBody as? KtBlockExpression)?.statements.orEmpty()
-        val rethrow = statements.indexOfFirst { it.throwsCaught(this) || it.throwsCaughtCancellation(this) }
-        return rethrow >= 0 && statements.take(rethrow).none { it.mayLeave(this) }
+    private fun KtCatchClause.rethrowsCancellation(): Boolean = catchBody.outcome(this) == Outcome.RETHROWS
+
+    /** What happens to a caught CancellationException when this code runs. */
+    private fun KtExpression?.outcome(clause: KtCatchClause): Outcome = when (this) {
+        is KtBlockExpression ->
+            statements.map { it.outcome(clause) }.firstOrNull { it != Outcome.CONTINUES } ?: Outcome.CONTINUES
+        is KtThrowExpression -> if (thrownExpression.refersToCaught(clause)) Outcome.RETHROWS else Outcome.LEAVES
+        is KtReturnExpression ->
+            if (returnedExpression.outcome(clause) == Outcome.RETHROWS) Outcome.RETHROWS else leavingOutcome(clause)
+        is KtIfExpression -> when (condition.holdsForCancellation(clause)) {
+            true -> then.outcome(clause)
+            false -> `else`.outcome(clause)
+            null -> condition.outcome(clause).takeIf { it == Outcome.LEAVES }
+                ?: either(listOf(then.outcome(clause), `else`.outcome(clause)))
+        }
+        is KtWhenExpression -> whenOutcome(clause)
+        is KtTryExpression -> {
+            val last = finallyBlock?.finalExpression.outcome(clause)
+            when {
+                last != Outcome.CONTINUES -> last
+                catchClauses.isEmpty() -> tryBlock.outcome(clause)
+                else -> leavingOutcome(clause)
+            }
+        }
+        else -> leavingOutcome(clause)
     }
 
-    private fun KtExpression.throwsCaught(clause: KtCatchClause): Boolean =
-        this is KtThrowExpression && thrownExpression.refersToCaught(clause)
-
-    private fun KtExpression.throwsCaughtCancellation(clause: KtCatchClause): Boolean {
-        val check = (this as? KtIfExpression)?.condition as? KtIsExpression ?: return false
-        if (check.isNegated || !check.leftHandSide.refersToCaught(clause)) return false
-        val checkedType = check.typeReference ?: return false
-        val coversCancellation = analyze(checkedType) {
-            buildClassType(CANCELLATION_EXCEPTION).isSubtypeOf(checkedType.type)
+    private fun KtWhenExpression.whenOutcome(clause: KtCatchClause): Outcome {
+        val outcomes = mutableListOf<Outcome>()
+        for (entry in entries) {
+            val matches = if (entry.isElse) true else entry.matchesCancellation(clause)
+            if (matches != false) outcomes += entry.expression.outcome(clause)
+            if (matches == true) return either(outcomes)
         }
-        val body = then
-        val statements = (body as? KtBlockExpression)?.statements ?: listOfNotNull(body)
-        return coversCancellation &&
-            statements.lastOrNull()?.throwsCaught(clause) == true &&
-            statements.none { it.mayLeave(clause) }
+        return either(outcomes + Outcome.CONTINUES)
+    }
+
+    private fun either(outcomes: List<Outcome>): Outcome =
+        if (Outcome.LEAVES in outcomes) Outcome.LEAVES else outcomes.distinct().singleOrNull() ?: Outcome.CONTINUES
+
+    /** Null when it depends on more than the exception being a CancellationException. */
+    private fun KtWhenEntry.matchesCancellation(clause: KtCatchClause): Boolean? {
+        val subject = (parent as KtWhenExpression).subjectExpression
+        val matches = conditions.map { condition ->
+            when (condition) {
+                is KtWhenConditionIsPattern -> condition.typeReference
+                    ?.takeIf { subject.refersToCaught(clause) }
+                    ?.matchesCancellation(condition.isNegated)
+                is KtWhenConditionWithExpression ->
+                    if (subject == null) condition.expression.holdsForCancellation(clause) else null
+                else -> null
+            }
+        }
+        return when {
+            matches.all { it == false } -> false
+            true in matches && guard == null -> true
+            else -> null
+        }
+    }
+
+    private fun KtExpression?.holdsForCancellation(clause: KtCatchClause): Boolean? =
+        (this as? KtIsExpression)
+            ?.takeIf { it.leftHandSide.refersToCaught(clause) }
+            ?.let { it.typeReference?.matchesCancellation(it.isNegated) }
+
+    /** Null for a subtype such as TimeoutCancellationException, which only some cancellations have. */
+    private fun KtTypeReference.matchesCancellation(negated: Boolean): Boolean? = analyze(this) {
+        val cancellation = buildClassType(CANCELLATION_EXCEPTION)
+        when {
+            cancellation.isSubtypeOf(type) -> !negated
+            type.isSubtypeOf(cancellation) -> null
+            else -> negated
+        }
     }
 
     @OptIn(KaExperimentalApi::class)
@@ -122,18 +196,32 @@ class SwallowedCancellation(config: Config) :
         return analyze(reference) { reference.resolveSymbol()?.psi } == clause.catchParameter
     }
 
-    private fun KtExpression.mayLeave(clause: KtCatchClause): Boolean =
-        anyDescendantOfType<KtReturnExpression> { it.leaves(clause) }
-
-    /** False for a return from a lambda inside the clause, such as `return@forEach`. */
-    private fun KtReturnExpression.leaves(clause: KtCatchClause): Boolean {
-        val label = getLabelName() ?: return true
-        return parents.takeWhile { it != clause }.none { it is KtLambdaExpression && it.isLabelled(label) }
+    /** For code not followed step by step: whether anything in it can skip a later rethrow. */
+    private fun KtExpression?.leavingOutcome(clause: KtCatchClause): Outcome {
+        val leaves = this?.anyDescendantOfType<KtExpression>({ it == this || it.runsInPlace() }) {
+            when (it) {
+                is KtThrowExpression -> !it.thrownExpression.refersToCaught(clause)
+                is KtReturnExpression -> it.leaves(clause) { label -> this is KtLambdaExpression && isLabelled(label) }
+                is KtBreakExpression, is KtContinueExpression ->
+                    (it as KtExpressionWithLabel).leaves(clause) { label ->
+                        this is KtLoopExpression &&
+                            (label == null || (parent as? KtLabeledExpression)?.getLabelName() == label)
+                    }
+                else -> false
+            }
+        }
+        return if (leaves == true) Outcome.LEAVES else Outcome.CONTINUES
     }
 
-    private fun KtLambdaExpression.isLabelled(label: String): Boolean =
-        (parent as? KtLabeledExpression)?.getLabelName() == label ||
-            getStrictParentOfType<KtCallExpression>()?.calleeExpression?.text == label
+    /** False for a jump whose target is inside the clause, such as `return@forEach`. */
+    private fun KtExpressionWithLabel.leaves(
+        clause: KtCatchClause,
+        isTarget: PsiElement.(label: String?) -> Boolean,
+    ): Boolean = parents.takeWhile { it != clause }.none { it.isTarget(getLabelName()) }
+
+    private fun KtLambdaExpression.isLabelled(label: String?): Boolean = label != null &&
+        ((parent as? KtLabeledExpression)?.getLabelName() == label ||
+            getStrictParentOfType<KtCallExpression>()?.calleeExpression?.text == label)
 
     /** Ignores code that only runs later or elsewhere, such as the body of `launch { }`. */
     private fun KtElement.containsSuspendingCall(): Boolean =
@@ -176,6 +264,8 @@ class SwallowedCancellation(config: Config) :
     @OptIn(KaExperimentalApi::class, KtExperimentalApi::class)
     private fun KaSession.iteratesSuspending(loop: KtForExpression): Boolean =
         loop.resolveSymbols().any { (it as? KaNamedFunctionSymbol)?.isSuspend == true }
+
+    private enum class Outcome { RETHROWS, LEAVES, CONTINUES }
 
     private companion object {
         val CANCELLATION_EXCEPTION = ClassId.topLevel(FqName("java.util.concurrent.CancellationException"))

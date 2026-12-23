@@ -132,14 +132,16 @@ class ClassifierManager(
         _status.value = ClassifierStatus.Loading("Loading ${onnx.name} and ${tokenizer.name}...")
 
         return try {
-            val handle = withContext(ioDispatcher) {
-                loader(onnx.file, tokenizer.file, snapshot.config?.file)
+            val modelId = withContext(ioDispatcher) {
+                val handle = loader(onnx.file, tokenizer.file, snapshot.config?.file)
+                // Assign here: when cancelled, withContext drops its result, and nothing could close it.
+                activeClassifier = handle.classifier
+                handle.modelId
             }
-            activeClassifier = handle.classifier
             loadedOnnxPath = onnx.file.absolutePath
             loadedTokenizerPath = tokenizer.file.absolutePath
             _status.value = ClassifierStatus.Loaded(
-                modelId = handle.modelId,
+                modelId = modelId,
                 onnxModelName = onnx.name,
                 tokenizerName = tokenizer.name,
             )
