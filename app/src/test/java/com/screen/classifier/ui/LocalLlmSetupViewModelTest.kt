@@ -476,6 +476,36 @@ class LocalLlmSetupViewModelTest {
     }
 
     @Test
+    fun adHocTestShowsThatADecisionModelCannotUseMoreThan26Classes() = runBlocking {
+        withTimeout(10_000L) {
+            modelStore.importStream(
+                input = ByteArrayInputStream("GGUF_FAKE_BYTES".toByteArray()),
+                targetFileName = "d1-2B-Q4_0.gguf",
+            )
+            val manager = LocalLlmManager(
+                modelStore = modelStore,
+                loader = { _, _ -> FakeDecisionEngine { _, _ -> error("Not used") } },
+            )
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Many classes",
+                    instructions = "Choose one.",
+                    classes = List(27) { ClassificationPromptClass(label = "class $it", code = "$it") },
+                ),
+            )
+            val viewModel = createViewModel(manager)
+            viewModel.uiState.first { it.selectedTestPromptId == prompt.id }
+
+            viewModel.updateTestText("Great coffee today!")
+            viewModel.runAdHocTest()
+
+            val error = viewModel.uiState.first { !it.isRunningTest && it.lastTestResult != null }
+                .lastTestResult as LocalLlmAdHocTestResult.Error
+            assertEquals("A decision model can choose between at most 26 classes, not 27.", error.message)
+        }
+    }
+
+    @Test
     fun adHocTestShowsWhyTheModelCouldNotLoad() = runBlocking {
         withTimeout(10_000L) {
             val prompt = promptRepository.createPrompt(

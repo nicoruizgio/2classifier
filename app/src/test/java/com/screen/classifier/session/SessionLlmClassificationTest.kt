@@ -270,6 +270,50 @@ class SessionLlmClassificationTest {
     }
 
     @Test
+    fun decisionModelRunWithMoreThan26ClassesFailsWithoutClassifyingAnyUnit() = runTest {
+        val session = recordSession("Unit 1", "Unit 2")
+        val prompt = createPromptWithClasses(27)
+        val engine = FakeDecisionEngine { _, options -> decided(*FloatArray(options.size) { 1f / options.size }) }
+        val runs = runs(engine)
+        val runId = runs.request(session, ClassifierConfiguration.LocalLlm(engine.modelName, prompt))
+
+        val message = "A decision model can choose between at most 26 classes, not 27."
+        assertEquals(ClassificationOutcome.Failed(message), runs.execute(runId))
+
+        val run = classificationRepository.getRun(runId)!!
+        assertEquals(SessionClassificationStatus.FAILED, run.status)
+        assertEquals(message, run.lastError)
+        assertEquals(emptyList<StoredPrediction>(), storedPredictions(session, runId))
+        assertEquals(emptyList<String>(), engine.prompts)
+    }
+
+    @Test
+    fun decisionModelRunAccepts26Classes() = runTest {
+        val session = recordSession("Unit 1")
+        val prompt = createPromptWithClasses(26)
+        val engine = FakeDecisionEngine { _, options ->
+            decided(*FloatArray(options.size) { if (options[it] == "Z") 1f else 0f })
+        }
+        val runs = runs(engine)
+        val runId = runs.request(session, ClassifierConfiguration.LocalLlm(engine.modelName, prompt))
+
+        assertEquals(ClassificationOutcome.Completed, runs.execute(runId))
+        assertEquals(listOf(StoredPrediction("26", "class 26", "26")), storedPredictions(session, runId))
+    }
+
+    @Test
+    fun generativeModelRunAcceptsMoreThan26Classes() = runTest {
+        val session = recordSession("Unit 1")
+        val prompt = createPromptWithClasses(27)
+        val engine = RecordingFakeLocalLlmEngine("Qwen3-1.7B-Q8_0.gguf") { _, _ -> LocalLlmGenerationResult.Success("27") }
+        val runs = runs(engine)
+        val runId = runs.request(session, ClassifierConfiguration.LocalLlm(engine.modelName, prompt))
+
+        assertEquals(ClassificationOutcome.Completed, runs.execute(runId))
+        assertEquals(listOf(StoredPrediction("27", "class 27", "27")), storedPredictions(session, runId))
+    }
+
+    @Test
     fun runInterruptedUnderAGenerativeModelDoesNotResumeUnderADecisionModel() = runTest {
         val session = recordSession("Unit 1", "Unit 2")
         val qwen = RecordingFakeLocalLlmEngine("Qwen3-1.7B-Q8_0.gguf") { input, _ ->
@@ -321,6 +365,14 @@ class SessionLlmClassificationTest {
             localLlm = engine,
         ),
         queue = RecordingWorkQueue(),
+    )
+
+    private suspend fun createPromptWithClasses(count: Int): ClassificationPrompt = promptRepository.createPrompt(
+        ClassificationPromptDraft(
+            name = "Many classes",
+            instructions = "Choose one.",
+            classes = List(count) { ClassificationPromptClass("class ${it + 1}", "${it + 1}") },
+        ),
     )
 
     private suspend fun createBinaryPoliticalPrompt(): ClassificationPrompt =

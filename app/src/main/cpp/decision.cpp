@@ -74,6 +74,10 @@ void configure_decision_context(llama_context_params &params) {
     params.n_outputs_max = 1;  // The answer is read at the last token only.
 }
 
+int32_t count_prompt_tokens(const llama_context *ctx, const std::string &prompt) {
+    return static_cast<int32_t>(tokenize(llama_model_get_vocab(llama_get_model(ctx)), prompt).size());
+}
+
 bool decide(
     llama_context *ctx,
     const std::string &prompt,

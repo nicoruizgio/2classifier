@@ -18,6 +18,9 @@ bool is_decision_model(const llama_model *model);
 // The model reads the whole prompt at once and in both directions, so the prompt must fit in one micro-batch.
 void configure_decision_context(llama_context_params &params);
 
+// The number of tokens that decide() reads for this prompt.
+int32_t count_prompt_tokens(const llama_context *ctx, const std::string &prompt);
+
 // Writes one probability per option, in order. Each option is the code shown for it in the prompt, such as "A".
 // Returns false and sets error_out on failure, including when the abort callback stops the model.
 bool decide(

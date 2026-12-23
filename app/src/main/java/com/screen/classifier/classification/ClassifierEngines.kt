@@ -57,6 +57,8 @@ class ClassifierEngines(
             return Result.failure(IllegalStateException("Classification Prompt has no output classes."))
         }
         val loaded = loadLocalLlm().getOrElse { return Result.failure(it) }
+        LocalLlmBatchClassifier.findPromptProblem(loaded.kind, configuration.classes)
+            ?.let { return Result.failure(IllegalStateException(it)) }
         val options = LocalLlmGenerationOptions(contextSize = loaded.contextSize)
         return Result.success(
             PreparedClassifier(loaded.modelName.ifBlank { configuration.modelName }) { text ->

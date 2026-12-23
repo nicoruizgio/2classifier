@@ -1,10 +1,13 @@
 package com.screen.classifier.classifier
 
+import com.screen.classifier.domain.ClassificationPromptClass
+import com.screen.classifier.domain.LlmParseStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -53,6 +56,60 @@ class LlamaCppEngineDecisionTest {
         val result = load(FakeBridge { null }).decide(prompt, listOf("A", "B"))
 
         assertEquals("native error", (result as LocalLlmDecisionResult.Failure).errorMessage)
+    }
+
+    /** The fake bridge counts one token per UTF-8 byte. */
+    @Test
+    fun `only the unit text is shortened when the prompt is too long`() = runTest {
+        val bridge = FakeBridge { floatArrayOf(0.1f, 0.9f) }
+        val text = "Long caption 🎂 ".repeat(200)
+
+        val result = classify(load(bridge), text)
+
+        assertEquals("other", result.predictedLabel)
+        assertTrue(result.wasTruncated)
+        val prompt = bridge.asked!!.first
+        val head = "<|startoftext|><|im_start|>user\n"
+        val question = "\n\n\nQUESTION:\nIs it food?\n\nOptions:\nA food\nB other" +
+            "\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>"
+        assertTrue(prompt, prompt.startsWith(head) && prompt.endsWith(question))
+        val shortened = prompt.removePrefix(head).removeSuffix(question)
+        assertTrue(shortened, shortened.endsWith("...") && text.startsWith(shortened.removeSuffix("...")))
+        // The whole context is used, except when the next character is an emoji of 4 bytes.
+        assertTrue("${prompt.encodeToByteArray().size} tokens", prompt.encodeToByteArray().size in 509..512)
+    }
+
+    @Test
+    fun `a prompt that exactly fills the context is not shortened`() = runTest {
+        val bridge = FakeBridge { floatArrayOf(0.1f, 0.9f) }
+        val engine = load(bridge)
+        classify(engine, "")
+        val room = 512 - bridge.asked!!.first.length
+
+        assertFalse(classify(engine, "x".repeat(room)).wasTruncated)
+        assertTrue("x".repeat(room) in bridge.asked!!.first)
+        assertTrue(classify(engine, "x".repeat(room + 1)).wasTruncated)
+    }
+
+    @Test
+    fun `instructions that leave no room for the text give an error that says why`() = runTest {
+        val bridge = FakeBridge { floatArrayOf(0.1f, 0.9f) }
+        val engine = load(bridge)
+        classify(engine, "", instructions = "x")
+        val room = 512 - bridge.asked!!.first.length
+        bridge.asked = null
+
+        for (length in listOf(room + 1, room + 1_000)) {
+            val result = classify(engine, "Some text", instructions = "x".repeat(length))
+
+            assertEquals(LlmParseStatus.INFERENCE_ERROR, result.parseStatus)
+            assertEquals(
+                "The instructions and class labels are too long: they need ${511 - room + length} of the " +
+                    "512 tokens the model can read, which leaves no room for the text.",
+                result.rawOutput,
+            )
+        }
+        assertNull("The model was asked a question that was cut", bridge.asked)
     }
 
     @Test
@@ -127,6 +184,15 @@ class LlamaCppEngineDecisionTest {
         assertTrue(engine.decide(prompt, listOf("A", "B")) is LocalLlmDecisionResult.Failure)
     }
 
+    private suspend fun classify(engine: LlamaCppEngine, text: String, instructions: String = "Is it food?") =
+        LocalLlmBatchClassifier.classifyUnit(
+            instructions = instructions,
+            classes = listOf(ClassificationPromptClass("food", "1"), ClassificationPromptClass("other", "2")),
+            contentUnitText = text,
+            kind = engine.kind,
+            model = engine,
+        )
+
     private fun load(bridge: FakeBridge) = LlamaCppEngine.load(
         modelFile = tempFolder.newFile(),
         contextSize = 512,
@@ -162,6 +228,7 @@ class LlamaCppEngineDecisionTest {
         }
 
         override fun countTokens(handle: Long, text: String, addSpecial: Boolean): Int = text.length
+        override fun countPromptTokens(handle: Long, prompt: String): Int = prompt.encodeToByteArray().size
         override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? {
             threadsUsed += threads
             asked = prompt to options

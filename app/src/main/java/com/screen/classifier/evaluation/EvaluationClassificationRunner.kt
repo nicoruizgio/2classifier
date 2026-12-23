@@ -234,6 +234,11 @@ class EvaluationClassificationRunner(
             return EvaluationRunOutcome.Failed(datasetId, 0, units.size, message)
         }
 
+        LocalLlmBatchClassifier.findPromptProblem(llmKind, prompt.classes)?.let { message ->
+            repository.markFailed(datasetId, 0, message)
+            return EvaluationRunOutcome.Failed(datasetId, 0, units.size, message)
+        }
+
         val llm = localLlm
             ?: run {
                 val message = "Local LLM engine is not configured."

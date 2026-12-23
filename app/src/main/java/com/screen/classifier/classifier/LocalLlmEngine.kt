@@ -62,7 +62,10 @@ enum class LocalLlmModelKind {
 
 sealed interface LocalLlmDecisionResult {
     /** One probability per option, in the order the options were given. They add up to 1. */
-    data class Success(val probabilities: List<Float>) : LocalLlmDecisionResult
+    data class Success(
+        val probabilities: List<Float>,
+        val truncated: Boolean = false,
+    ) : LocalLlmDecisionResult
 
     data class Failure(
         val errorMessage: String,
@@ -83,7 +86,8 @@ interface LocalLlmInference {
 
     /**
      * Asks which of [options] answers the prompt. Each option is the short code the prompt shows for it,
-     * such as "A". The prompt is never shortened: it is a failure if it does not fit.
+     * such as "A". If the prompt does not fit, only its [LocalLlmPromptInput.unitSuffix], the text, is
+     * shortened. It is a failure if the other parts leave no room for the text.
      */
     suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult
 }

@@ -13,6 +13,9 @@ data class RenderedDecisionPrompt(
  * `systemone` template stored in the model file, where the text comes before the question.
  *
  * The model reads the class labels. It never sees the output codes.
+ *
+ * Text from outside cannot end the text part or answer the question: the model's control markers in it are
+ * broken with a zero-width space, so the model reads them as plain text.
  */
 object DecisionPromptRenderer {
 
@@ -22,22 +25,39 @@ object DecisionPromptRenderer {
     private const val HEAD = "<|startoftext|><|im_start|>user\n"
     private const val TEXT_REFERENCE = "the text above"
 
+    /**
+     * The first character of each marker that d1-2B reads as one special token: all of the control and
+     * user-defined tokens in its model file. The reference breaks only `<|name|>` and `<image>`, but a post
+     * must not be able to write the others either, such as the `<think>` that the prompt itself uses.
+     */
+    private val MARKER_START = Regex(
+        "<(?=\\|[A-Za-z0-9_]+\\|>|image>|/?(?:think|tools|tool_call|tool_response|additional_tools)>" +
+            "|(?:function|parameter)=|/(?:function|parameter)>)",
+    )
+    private const val BROKEN_MARKER_START = "<\u200B"
+
+    /** Why no text can be classified with [classes], or null if it can. */
+    fun findProblem(classes: List<ClassificationPromptClass>): String? =
+        "A decision model can choose between at most $MAX_CLASSES classes, not ${classes.size}."
+            .takeIf { classes.size > MAX_CLASSES }
+
     fun render(
         instructions: String,
         classes: List<ClassificationPromptClass>,
         contentUnitText: String,
     ): RenderedDecisionPrompt {
-        require(classes.size <= MAX_CLASSES) {
-            "A decision model can choose between at most $MAX_CLASSES classes, not ${classes.size}."
-        }
-        val options = List(classes.size) { index -> ('A' + index).toString() }
-        val question = instructions.trim().replace(ClassificationPromptRenderer.TEXT_PLACEHOLDER, TEXT_REFERENCE)
-        val optionLines = classes.zip(options) { entry, option -> "$option ${entry.label.trim().replace('_', ' ')}" }
+        findProblem(classes)?.let { throw IllegalArgumentException(it) }
+        val labels = classes.map { it.label.trim() }
+        val options = if (labels.all(::isLetter)) labels else List(labels.size) { ('A' + it).toString() }
+        val question = breakMarkers(
+            instructions.trim().replace(ClassificationPromptRenderer.TEXT_PLACEHOLDER, TEXT_REFERENCE),
+        )
+        val optionLines = options.zip(labels) { option, label -> "$option ${breakMarkers(label).replace('_', ' ')}" }
 
         return RenderedDecisionPrompt(
             input = LocalLlmPromptInput(
                 promptPrefix = HEAD,
-                unitSuffix = contentUnitText,
+                unitSuffix = breakMarkers(contentUnitText),
                 trailingCue = "\n\n\nQUESTION:\n$question" +
                     "\n\nOptions:\n${optionLines.joinToString("\n")}" +
                     "\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
@@ -45,4 +65,9 @@ object DecisionPromptRenderer {
             options = options,
         )
     }
+
+    private fun breakMarkers(text: String): String = text.replace(MARKER_START, BROKEN_MARKER_START)
+
+    /** ASCII only, as each option must be one token. */
+    private fun isLetter(label: String): Boolean = label.length == 1 && label[0].let { it in 'a'..'z' || it in 'A'..'Z' }
 }

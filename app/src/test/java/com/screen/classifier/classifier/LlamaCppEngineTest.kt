@@ -27,6 +27,7 @@ class LlamaCppEngineTest {
             val fakeBridge = object : LlamaCppNativeBridge {
                 override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 42L
                 override fun readDecisionType(modelPath: String): String? = null
+                override fun countPromptTokens(handle: Long, prompt: String): Int = error("Not used")
                 override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? = null
                 override fun allowedCores(): Int = 4
                 override fun setThreadCount(handle: Long, threads: Int) = Unit
@@ -92,6 +93,7 @@ class LlamaCppEngineTest {
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 77L
             override fun readDecisionType(modelPath: String): String? = null
+            override fun countPromptTokens(handle: Long, prompt: String): Int = error("Not used")
             override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? = null
             override fun allowedCores(): Int = 4
             override fun setThreadCount(handle: Long, threads: Int) = Unit
@@ -145,6 +147,7 @@ class LlamaCppEngineTest {
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 99L
             override fun readDecisionType(modelPath: String): String? = null
+            override fun countPromptTokens(handle: Long, prompt: String): Int = error("Not used")
             override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? = null
             override fun allowedCores(): Int = 4
             override fun setThreadCount(handle: Long, threads: Int) = Unit
@@ -207,6 +210,7 @@ class LlamaCppEngineTest {
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 55L
             override fun readDecisionType(modelPath: String): String? = null
+            override fun countPromptTokens(handle: Long, prompt: String): Int = error("Not used")
             override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? = null
             override fun allowedCores(): Int = 4
             override fun setThreadCount(handle: Long, threads: Int) = Unit
@@ -250,6 +254,7 @@ class LlamaCppEngineTest {
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 66L
             override fun readDecisionType(modelPath: String): String? = null
+            override fun countPromptTokens(handle: Long, prompt: String): Int = error("Not used")
             override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? = null
             override fun allowedCores(): Int = 4
             override fun setThreadCount(handle: Long, threads: Int) = Unit
@@ -319,6 +324,7 @@ class LlamaCppEngineTest {
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 88L
             override fun readDecisionType(modelPath: String): String? = null
+            override fun countPromptTokens(handle: Long, prompt: String): Int = error("Not used")
             override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? = null
             override fun allowedCores(): Int = coresNow
             override fun setThreadCount(handle: Long, threads: Int) {

@@ -490,6 +490,19 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
     return env->NewStringUTF(generated.c_str());
 }
 
+JNIEXPORT jint JNICALL
+Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeCountPromptTokens(
+    JNIEnv *env,
+    jobject /* thiz */,
+    jlong handle,
+    jbyteArray prompt_utf8
+) {
+    if (handle == 0) {
+        return 0;
+    }
+    return count_prompt_tokens(reinterpret_cast<LlamaSession *>(handle)->ctx, bytes_to_string(env, prompt_utf8));
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeDecide(
     JNIEnv *env,

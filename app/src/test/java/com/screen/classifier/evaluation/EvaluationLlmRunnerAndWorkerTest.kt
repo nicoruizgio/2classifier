@@ -501,6 +501,41 @@ class EvaluationLlmRunnerAndWorkerTest {
     }
 
     @Test
+    fun decisionModelRunWithMoreThan26ClassesFailsForBothKindsOfDataset() = runTest {
+        val parsed = (EvaluationCsvParser.parse("text,labels\n\"Baking bread.\",") as EvaluationCsvParseResult.Success)
+            .dataset
+        val session = sessionRepository.startSession(startedAtMillis = 1_700_000_000_000L)
+        contentUnitRepository.recordContentUnits(
+            sessionId = session.id,
+            units = listOf(ParsedContentUnit(ContentType.FEED_POST, "Parliament votes.", "news", false)),
+            capturedAtMillis = 1_700_000_005_000L,
+        )
+        val prompt = promptRepository.createPrompt(
+            ClassificationPromptDraft(
+                name = "Many classes",
+                instructions = "Choose one.",
+                classes = List(27) { ClassificationPromptClass("class $it", "$it") },
+            ),
+        )
+        val engine = politicalDecisionEngine()
+        val message = "A decision model can choose between at most 26 classes, not 27."
+
+        for (datasetId in listOf(
+            repository.importDataset("CSV", "csv.csv", parsed),
+            repository.createSessionDataset("Session", listOf(session.id), listOf("politics")),
+        )) {
+            val outcome = EvaluationClassificationRunner(repository, engine, fakeClock)
+                .runLlm(datasetId, prompt, engine.modelName)
+
+            assertEquals(EvaluationRunOutcome.Failed(datasetId, 0, 1, message), outcome)
+            val dataset = repository.getDataset(datasetId)!!
+            assertEquals(EvaluationClassificationStatus.FAILED, dataset.classificationStatus)
+            assertEquals(message, dataset.lastError)
+        }
+        assertEquals(emptyList<String>(), engine.prompts)
+    }
+
+    @Test
     fun workerRunsADecisionModel() = runTest {
         val csv = "text,labels\n\"Baking bread at home.\","
         val parsed = (EvaluationCsvParser.parse(csv) as EvaluationCsvParseResult.Success).dataset

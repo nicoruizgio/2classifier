@@ -35,6 +35,9 @@ internal interface LlamaCppNativeBridge {
         temperature: Float,
     ): String?
 
+    /** The number of tokens [decide] would read for [prompt]. */
+    fun countPromptTokens(handle: Long, prompt: String): Int
+
     /**
      * The probability of each of [options] as the answer to [prompt], in the same order. Null if it failed.
      * Only for decision models, which read the whole prompt at once.
@@ -112,6 +115,9 @@ internal object JniLlamaCppBridge : LlamaCppNativeBridge {
         temperature = temperature,
     )
 
+    override fun countPromptTokens(handle: Long, prompt: String): Int =
+        nativeCountPromptTokens(handle, prompt.encodeToByteArray())
+
     override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? =
         nativeDecide(handle, prompt.encodeToByteArray(), options.map { it.encodeToByteArray() }.toTypedArray())
 
@@ -136,6 +142,8 @@ internal object JniLlamaCppBridge : LlamaCppNativeBridge {
         maxTokens: Int,
         temperature: Float,
     ): String?
+
+    private external fun nativeCountPromptTokens(handle: Long, promptUtf8: ByteArray): Int
 
     /** Takes UTF-8 bytes, because JNI writes an emoji in a string as two surrogates, which are other tokens. */
     private external fun nativeDecide(handle: Long, promptUtf8: ByteArray, optionsUtf8: Array<ByteArray>): FloatArray?
@@ -226,11 +234,18 @@ class LlamaCppEngine private constructor(
     }
 
     private fun decideNative(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult {
-        val probabilities = bridge.decide(handle, input.fullPrompt, options)
+        val countTokens = { prompt: String -> bridge.countPromptTokens(handle, prompt) }
+        val fitting = LocalLlmContextTruncator.truncateUnitText(input, contextSize, countTokens)
+            ?: return LocalLlmDecisionResult.Failure(
+                "The instructions and class labels are too long: they need " +
+                    "${countTokens(input.promptPrefix + input.trailingCue)} of the $contextSize tokens the model " +
+                    "can read, which leaves no room for the text.",
+            )
+        val probabilities = bridge.decide(handle, fitting.fullPrompt, options)
             ?: return LocalLlmDecisionResult.Failure(
                 bridge.getLastError(handle) ?: "The native llama.cpp decision failed without an error message.",
             )
-        return LocalLlmDecisionResult.Success(probabilities.toList())
+        return LocalLlmDecisionResult.Success(probabilities.toList(), fitting.wasTruncated)
     }
 
     /**

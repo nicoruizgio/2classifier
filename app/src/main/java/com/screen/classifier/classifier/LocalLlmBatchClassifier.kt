@@ -50,6 +50,15 @@ object LocalLlmBatchClassifier {
         )
     }
 
+    /**
+     * Why a model of this [kind] cannot classify any unit with [classes], or null if it can. A run checks
+     * this before its first unit, so that it fails once instead of storing the same error for every unit.
+     */
+    fun findPromptProblem(kind: LocalLlmModelKind, classes: List<ClassificationPromptClass>): String? = when (kind) {
+        LocalLlmModelKind.DECISION -> DecisionPromptRenderer.findProblem(classes)
+        LocalLlmModelKind.GENERATIVE -> null
+    }
+
     suspend fun classifyUnit(
         instructions: String,
         classes: List<ClassificationPromptClass>,
@@ -83,6 +92,7 @@ object LocalLlmBatchClassifier {
                     predictedLabel = predicted.label.trim(),
                     rawOutput = predicted.code.trim(),
                     parseStatus = LlmParseStatus.VALID,
+                    wasTruncated = decision.truncated,
                 )
             }
         }

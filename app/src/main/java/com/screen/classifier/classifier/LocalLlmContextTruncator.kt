@@ -108,6 +108,31 @@ object LocalLlmContextTruncator {
         )
     }
 
+    /**
+     * Shortens only the Content Unit text, for a prompt whose other parts must stay complete. Null if they
+     * leave no room for the text. [countPromptTokens] counts a whole prompt, because characters on both sides
+     * of a join between parts can become one token.
+     */
+    fun truncateUnitText(
+        input: LocalLlmPromptInput,
+        maxPromptTokens: Int,
+        countPromptTokens: (String) -> Int,
+    ): TruncatedPromptInput? {
+        val wasTruncated = countPromptTokens(input.fullPrompt) > maxPromptTokens
+        val unitText = if (wasTruncated) {
+            truncateTextToTokenBudget(
+                text = input.unitSuffix,
+                maxTokens = maxPromptTokens,
+                appendEllipsis = true,
+                tokenCounter = { countPromptTokens(input.promptPrefix + it + input.trailingCue) },
+            )
+        } else {
+            input.unitSuffix
+        }
+        if (wasTruncated && unitText.removeSuffix(ELLIPSIS).isEmpty()) return null
+        return TruncatedPromptInput(input.promptPrefix, unitText, input.trailingCue, wasTruncated)
+    }
+
     private fun truncateTextToTokenBudget(
         text: String,
         maxTokens: Int,

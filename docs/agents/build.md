@@ -67,6 +67,8 @@ Do this when you change `app/src/main/cpp/decision.cpp` or `DecisionPromptRender
    ./gradlew testDebugUnitTest --tests "*LocalLlmDecisionIntegrationTest*" --rerun
    ```
 
+   Do not add texts with markers such as `<think>` or `<tool_call>` to these cases: the app breaks them on purpose and the server does not, so they differ.
+
 4. Compare. It fails if a class differs or a probability differs by more than 0.01:
 
    ```bash
