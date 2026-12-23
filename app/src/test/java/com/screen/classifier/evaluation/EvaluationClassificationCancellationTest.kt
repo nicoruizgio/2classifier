@@ -3,6 +3,10 @@ package com.screen.classifier.evaluation
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.ListenableWorker
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
@@ -15,7 +19,9 @@ import com.screen.classifier.data.local.EvaluationRunEntity
 import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
+import com.screen.classifier.domain.ClassifierBackendType
 import com.screen.classifier.domain.EvaluationClassificationStatus
+import com.screen.classifier.domain.EvaluationRun
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -28,6 +34,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -132,6 +140,87 @@ class EvaluationClassificationCancellationTest {
 
         job.cancelAndJoin()
         assertLatestRunCancelled(datasetId, processedUnits = 0)
+    }
+
+    @Test
+    fun cancelWhileQueuedLeavesPreviousCompletedRunUntouched() = runTest {
+        holdEnqueuedWork()
+        var workerStarted = false
+        EvaluationClassificationWorker.dependenciesProvider = {
+            workerStarted = true
+            error("Enqueued work must not run in this test.")
+        }
+        val datasetId = createDataset()
+        val completedRun = completeRun(datasetId)
+        scheduler().enqueueClassification(datasetId)
+        assertEquals(
+            EvaluationClassificationStatus.QUEUED,
+            repository.getDataset(datasetId)!!.classificationStatus,
+        )
+
+        scheduler().cancelClassification(datasetId)
+
+        assertFalse(workerStarted)
+        assertEquals(WorkInfo.State.CANCELLED, workState(datasetId))
+        assertEquals(listOf(completedRun), repository.getRuns(datasetId))
+        val dataset = repository.getDataset(datasetId)!!
+        assertEquals(EvaluationClassificationStatus.CANCELLED, dataset.classificationStatus)
+        assertEquals(0, dataset.classifiedUnitCount)
+    }
+
+    @Test
+    fun modelLoadFailureLeavesPreviousCompletedRunUntouched() = runTest {
+        val datasetId = createDataset()
+        val completedRun = completeRun(datasetId)
+        repository.markQueued(datasetId)
+        EvaluationClassificationWorker.dependenciesProvider = {
+            EvaluationWorkerDependencies(
+                repository = repository,
+                classifyUnit = { _, _, _ -> error("Not used by Local LLM runs.") },
+                promptRepository = ClassificationPromptRepository(database.classificationPromptDao()),
+                prepareLlm = { Result.failure(IllegalStateException("Model failed to load.")) },
+            )
+        }
+        val worker = TestListenableWorkerBuilder<EvaluationClassificationWorker>(context)
+            .setInputData(
+                workDataOf(
+                    EvaluationClassificationWorker.KEY_DATASET_ID to datasetId,
+                    EvaluationClassificationWorker.KEY_BACKEND_TYPE to ClassifierBackendType.LOCAL_LLM.name,
+                    EvaluationClassificationWorker.KEY_PROMPT_ID to completedRun.promptId,
+                ),
+            )
+            .build()
+
+        assertTrue(worker.doWork() is ListenableWorker.Result.Failure)
+
+        assertEquals(listOf(completedRun), repository.getRuns(datasetId))
+        val dataset = repository.getDataset(datasetId)!!
+        assertEquals(EvaluationClassificationStatus.FAILED, dataset.classificationStatus)
+        assertEquals("Model failed to load.", dataset.lastError)
+    }
+
+    /** Gives WorkManager an executor that never runs its tasks, so an enqueued worker never starts. */
+    private fun holdEnqueuedWork() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            context,
+            Configuration.Builder().setExecutor { }.build(),
+        )
+    }
+
+    private fun workState(datasetId: Long): WorkInfo.State =
+        WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(WorkManagerEvaluationWorkScheduler.uniqueWorkName(datasetId))
+            .get()
+            .single()
+            .state
+
+    private suspend fun completeRun(datasetId: Long): EvaluationRun {
+        runner(repository).runLlm(datasetId, createPrompt(), modelName = "model.gguf")
+        val run = repository.getRuns(datasetId).single()
+        assertEquals(EvaluationClassificationStatus.COMPLETED, run.status)
+        assertEquals(2, run.processedUnits)
+        assertNotNull(run.completedAtMillis)
+        return run
     }
 
     private suspend fun TestScope.assertCancelledDuringFirstProgressUpdate(runEvaluation: RunEvaluation) {

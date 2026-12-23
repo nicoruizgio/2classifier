@@ -691,10 +691,10 @@ class EvaluationDatasetRepository(
         datasetId: Long,
         classifiedUnitCount: Int,
     ) {
-        val latest = dao.getLatestRunForDataset(datasetId)
-        if (latest != null) {
+        val activeRun = getLatestRunInProgress(datasetId)
+        if (activeRun != null) {
             markRunCancelled(
-                runId = latest.id,
+                runId = activeRun.id,
                 datasetId = datasetId,
                 processedUnits = classifiedUnitCount,
             )
@@ -714,10 +714,10 @@ class EvaluationDatasetRepository(
         classifiedUnitCount: Int,
         errorMessage: String,
     ) {
-        val latest = dao.getLatestRunForDataset(datasetId)
-        if (latest != null) {
+        val activeRun = getLatestRunInProgress(datasetId)
+        if (activeRun != null) {
             markRunFailed(
-                runId = latest.id,
+                runId = activeRun.id,
                 datasetId = datasetId,
                 processedUnits = classifiedUnitCount,
                 errorMessage = errorMessage,
@@ -736,6 +736,13 @@ class EvaluationDatasetRepository(
     suspend fun deleteDataset(datasetId: Long) {
         dao.deleteDatasetById(datasetId)
     }
+
+    /**
+     * A queued dataset has no Evaluation Run until its worker starts one, so its latest run may be
+     * an earlier, finished run that must not be changed.
+     */
+    private suspend fun getLatestRunInProgress(datasetId: Long): EvaluationRun? =
+        getLatestRun(datasetId)?.takeIf { it.status.isInProgress }
 
     private suspend fun resolveOrCreateActiveOnnxRunId(datasetId: Long): Long {
         val existing = dao.getLatestOnnxRunForDataset(datasetId)
