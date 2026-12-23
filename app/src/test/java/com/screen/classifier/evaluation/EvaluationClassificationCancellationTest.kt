@@ -251,6 +251,30 @@ class EvaluationClassificationCancellationTest {
     }
 
     @Test
+    fun cancelJustBeforeWorkerStartsLeavesDatasetCancelled() = runTest {
+        holdEnqueuedWork()
+        val datasetId = createDataset()
+        val promptId = createPrompt().id
+        val loadingModel = CompletableDeferred<Unit>()
+        val worker = llmWorker(datasetId, promptId) {
+            loadingModel.complete(Unit)
+            awaitCancellation()
+        }
+        scheduler().enqueueLlmClassification(datasetId, promptId)
+        scheduler().cancelClassification(datasetId)
+
+        val job = launch { worker.doWork() }
+        loadingModel.await()
+        job.cancelAndJoin()
+
+        assertEquals(
+            EvaluationClassificationStatus.CANCELLED,
+            repository.getDataset(datasetId)!!.classificationStatus,
+        )
+        assertEquals(emptyList<EvaluationRun>(), repository.getRuns(datasetId))
+    }
+
+    @Test
     fun cancelWhileNewOnnxJobIsQueuedKeepsInterruptedRunProgress() = runTest {
         assertCancelWhileQueuedKeepsInterruptedRunProgress { enqueueClassification(it) }
     }

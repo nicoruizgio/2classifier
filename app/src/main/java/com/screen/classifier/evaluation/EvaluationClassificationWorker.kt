@@ -40,7 +40,7 @@ class EvaluationClassificationWorker(
 
         val deps = dependenciesProvider(applicationContext)
         // Before tracking: once this worker is active, a RUNNING dataset must mean it has its own run.
-        deps.repository.markQueued(datasetId)
+        deps.repository.markWorkerStarted(datasetId)
         return activeDatasets.track(id, datasetId) { classify(datasetId, deps) }
     }
 
