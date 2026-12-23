@@ -1,5 +1,7 @@
 package com.screen.classifier.classifier
 
+import com.screen.classifier.coroutines.runCatchingCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -105,7 +107,7 @@ class ClassifierManager(
             activeClassifier!!
         }
 
-        return runCatching {
+        return runCatchingCancellable {
             classifier.classify(
                 text = text,
                 candidateLabels = candidateLabels,
@@ -142,6 +144,10 @@ class ClassifierManager(
                 tokenizerName = tokenizer.name,
             )
             Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            closeActiveUnlocked()
+            _status.value = initialStatus(modelStore.snapshot.value)
+            throw cancelled
         } catch (t: Throwable) {
             closeActiveUnlocked()
             val message = t.message ?: t.javaClass.simpleName

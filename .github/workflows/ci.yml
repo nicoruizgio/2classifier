@@ -57,6 +57,53 @@ jobs:
           path: app/build/reports/lint-results-debug.*
           if-no-files-found: ignore
 
+  shell-scripts:
+    name: Shell scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # shellcheck is preinstalled on the runner image.
+      - run: ./scripts/lint_shell.sh
+      - run: ./scripts/download_qwen3_gguf.sh --help
+
+  # Separate job, so a Hugging Face outage is easy to tell from a code failure.
+  model-url:
+    name: Default model URL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/check_model_url.sh
+
+  detekt:
+    name: Static analysis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      # detektDebug has the type information the cancellation rule needs.
+      - run: ./gradlew :detekt-rules:test :app:detektDebug --stacktrace
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: detekt-report
+          path: |
+            app/build/reports/detekt/
+            detekt-rules/build/reports/tests/
+          if-no-files-found: ignore
+
   native-build:
     name: Native ARM64 build
     runs-on: ubuntu-24.04

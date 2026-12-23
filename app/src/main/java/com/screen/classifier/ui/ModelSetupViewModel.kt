@@ -10,6 +10,7 @@ import com.screen.classifier.classifier.ClassifierStatus
 import com.screen.classifier.classifier.ModelStorageSnapshot
 import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.classifier.ZeroShotClassifier
+import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.domain.SessionClassificationDefaults
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -120,7 +121,7 @@ class ModelSetupViewModel(
                     errorMessage = null,
                 )
             }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 classifierManager.unloadModel()
                 withContext(Dispatchers.IO) { action() }
                 classifierManager.refreshStorage()

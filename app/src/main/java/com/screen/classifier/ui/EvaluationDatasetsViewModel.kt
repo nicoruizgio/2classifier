@@ -11,6 +11,7 @@ import com.screen.classifier.classifier.ClassifierStatus
 import com.screen.classifier.classifier.LocalLlmManager
 import com.screen.classifier.classifier.LocalLlmStorageSnapshot
 import com.screen.classifier.classifier.ZeroShotClassifier
+import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.data.SessionClassificationRepository
@@ -276,7 +277,7 @@ class EvaluationDatasetsViewModel(
                     ),
                 )
             }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 repository.createSessionDataset(
                     name = cleanName,
                     sessionIds = selectedIds,
@@ -406,7 +407,7 @@ class EvaluationDatasetsViewModel(
                     errorMessage = null,
                 )
             }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 repository.importDataset(
                     name = cleanName,
                     sourceFileName = pending.sourceFileName,
@@ -447,7 +448,7 @@ class EvaluationDatasetsViewModel(
 
         viewModelScope.launch {
             interaction.update { it.copy(errorMessage = null, statusMessage = null) }
-            runCatching {
+            runCatchingCancellable {
                 workScheduler.enqueueClassification(datasetId)
             }.onFailure { err ->
                 interaction.update {
@@ -470,7 +471,7 @@ class EvaluationDatasetsViewModel(
         val modelName = localLlmManager.currentModelName ?: ggufModel.name
         viewModelScope.launch {
             interaction.update { it.copy(errorMessage = null, statusMessage = null) }
-            runCatching {
+            runCatchingCancellable {
                 workScheduler.enqueueLlmClassification(
                     datasetId = datasetId,
                     promptId = promptId,
@@ -487,7 +488,7 @@ class EvaluationDatasetsViewModel(
     fun cancelClassification(datasetId: Long) {
         viewModelScope.launch {
             interaction.update { it.copy(errorMessage = null, statusMessage = null) }
-            runCatching {
+            runCatchingCancellable {
                 workScheduler.cancelClassification(datasetId)
             }.onFailure { err ->
                 interaction.update {
@@ -500,7 +501,7 @@ class EvaluationDatasetsViewModel(
     fun deleteDataset(datasetId: Long) {
         viewModelScope.launch {
             interaction.update { it.copy(errorMessage = null, statusMessage = null) }
-            runCatching {
+            runCatchingCancellable {
                 workScheduler.cancelClassification(datasetId)
                 repository.deleteDataset(datasetId)
             }.onFailure { err ->

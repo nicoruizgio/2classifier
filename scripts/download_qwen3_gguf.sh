@@ -16,6 +16,7 @@ LLAMA_CPP_URL="https://github.com/ggml-org/llama.cpp.git"
 PUSH_ADB=false
 SETUP_LLAMACPP=false
 SKIP_DOWNLOAD=false
+PRINT_URL=false
 
 usage() {
   cat <<EOF
@@ -28,6 +29,7 @@ Options:
   --push-adb          Push the downloaded .gguf file to /sdcard/Download/ via adb
   --setup-llamacpp    Check out the pinned ggml-org/llama.cpp in app/src/main/cpp/llama.cpp
   --skip-download     Skip downloading the .gguf file (useful with --setup-llamacpp)
+  --print-url         Print the model download URL and exit without downloading
   -h, --help          Show this help message
 EOF
 }
@@ -58,6 +60,10 @@ while [[ $# -gt 0 ]]; do
       SKIP_DOWNLOAD=true
       shift
       ;;
+    --print-url)
+      PRINT_URL=true
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -69,6 +75,13 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+DOWNLOAD_URL="https://huggingface.co/${HF_REPO}/resolve/main/${GGUF_FILE}?download=true"
+
+if [[ "${PRINT_URL}" == "true" ]]; then
+  echo "${DOWNLOAD_URL}"
+  exit 0
+fi
 
 if [[ "${SETUP_LLAMACPP}" == "true" ]]; then
   LLAMA_DIR="${REPO_ROOT}/app/src/main/cpp/llama.cpp"
@@ -131,7 +144,6 @@ fi
 if [[ "${SKIP_DOWNLOAD}" == "false" ]]; then
   mkdir -p "${OUTPUT_DIR}"
   DEST_PATH="${OUTPUT_DIR}/${GGUF_FILE}"
-  DOWNLOAD_URL="https://huggingface.co/${HF_REPO}/resolve/main/${GGUF_FILE}?download=true"
 
   if [[ -f "${DEST_PATH}" ]]; then
     echo "Model already exists at ${DEST_PATH}"

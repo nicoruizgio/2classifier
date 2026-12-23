@@ -6,6 +6,7 @@ import com.screen.classifier.classifier.LocalLlmEngine
 import com.screen.classifier.classifier.LocalLlmGenerateFn
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.ZeroShotClassifier
+import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.SessionClassificationRepository
 import com.screen.classifier.domain.ClassifierBackendType
@@ -61,7 +62,7 @@ class SessionClassificationRunner(
         contentUnitRepository = contentUnitRepository,
         classificationRepository = classificationRepository,
         classifyUnit = { text, candidateLabels, hypothesisTemplate ->
-            runCatching {
+            runCatchingCancellable {
                 classifier.classify(
                     text = text,
                     candidateLabels = candidateLabels,
