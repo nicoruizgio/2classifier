@@ -164,6 +164,22 @@ std::string token_to_piece(const llama_vocab *vocab, llama_token token) {
     return std::string(buf.data(), static_cast<size_t>(n));
 }
 
+// True once the output is an output code that no longer code starts with: the grammar then
+// accepts nothing but the end of the text.
+bool is_output_complete(llama_sampler *grammar_sampler, const llama_vocab *vocab) {
+    std::vector<llama_token_data> candidates(static_cast<size_t>(llama_vocab_n_tokens(vocab)));
+    for (size_t i = 0; i < candidates.size(); ++i) {
+        candidates[i] = {static_cast<llama_token>(i), 0.0f, 0.0f};
+    }
+    llama_token_data_array array = {candidates.data(), candidates.size(), -1, false};
+    llama_sampler_apply(grammar_sampler, &array);
+
+    // The grammar sets the logit of every token it rejects to -infinity.
+    return std::none_of(candidates.begin(), candidates.end(), [vocab](const llama_token_data &candidate) {
+        return candidate.logit == 0.0f && !llama_vocab_is_eog(vocab, candidate.id);
+    });
+}
+
 }  // namespace
 
 extern "C" {
@@ -321,7 +337,11 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
     }
 
     llama_memory_t mem = llama_get_memory(session->ctx);
-    llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(lcp), -1);
+    if (!llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(lcp), -1)) {
+        // Qwen3.5 and LFM models cannot rewind part of their state, so read the whole prompt again.
+        llama_memory_clear(mem, /* data = */ true);
+        lcp = 0;
+    }
     session->last_reused_prefix_tokens = static_cast<int32_t>(lcp);
 
     // Build the uncached tail tokens (uncached portion of prefix + full suffix).
@@ -351,8 +371,9 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
     // Build sampler chain: optional GBNF grammar constraint + deterministic greedy decoding.
     llama_sampler_chain_params chain_params = llama_sampler_chain_default_params();
     llama_sampler *sampler = llama_sampler_chain_init(chain_params);
+    llama_sampler *grammar_sampler = nullptr;  // Owned by the chain.
     if (!grammar.empty()) {
-        llama_sampler *grammar_sampler = llama_sampler_init_grammar(
+        grammar_sampler = llama_sampler_init_grammar(
             session->vocab,
             grammar.c_str(),
             "root"
@@ -385,6 +406,9 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
         generated += token_to_piece(session->vocab, next_token);
 
         if (step + 1 >= max_new_tokens || cur_pos >= session->n_ctx) {
+            break;
+        }
+        if (grammar_sampler != nullptr && is_output_complete(grammar_sampler, session->vocab)) {
             break;
         }
 
