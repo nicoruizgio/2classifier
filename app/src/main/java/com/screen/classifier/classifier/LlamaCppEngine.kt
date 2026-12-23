@@ -14,6 +14,13 @@ import java.io.File
 
 internal interface LlamaCppNativeBridge {
     fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long
+
+    /** Cores the process may run on now. Android allows fewer while the app is in the background. */
+    fun allowedCores(): Int
+
+    /** Sets the threads used by later calls on [handle]. Must not run during another call on it. */
+    fun setThreadCount(handle: Long, threads: Int)
+
     fun freeModel(handle: Long)
     fun countTokens(handle: Long, text: String, addSpecial: Boolean): Int
     fun generate(
@@ -59,6 +66,13 @@ internal object JniLlamaCppBridge : LlamaCppNativeBridge {
         return nativeLoadModel(modelPath, contextSize, threads)
     }
 
+    override fun allowedCores(): Int {
+        ensureLoaded()
+        return nativeAllowedCores()
+    }
+
+    override fun setThreadCount(handle: Long, threads: Int) = nativeSetThreadCount(handle, threads)
+
     override fun freeModel(handle: Long) {
         if (handle != 0L) {
             nativeFreeModel(handle)
@@ -92,6 +106,8 @@ internal object JniLlamaCppBridge : LlamaCppNativeBridge {
     override fun getLastReusedPrefixTokens(handle: Long): Int = nativeGetLastReusedPrefixTokens(handle)
 
     private external fun nativeLoadModel(modelPath: String, contextSize: Int, threads: Int): Long
+    private external fun nativeAllowedCores(): Int
+    private external fun nativeSetThreadCount(handle: Long, threads: Int)
     private external fun nativeFreeModel(handle: Long)
     private external fun nativeCountTokens(handle: Long, text: String, addSpecial: Boolean): Int
     private external fun nativeGenerate(
@@ -116,6 +132,7 @@ internal object JniLlamaCppBridge : LlamaCppNativeBridge {
  * - Safe context-budget truncation via native tokenization before inference.
  * - KV-cache prompt-prefix reuse across sequential calls sharing the same `promptPrefix`.
  * - Deterministic greedy decoding (`temperature = 0.0f`) and GBNF grammar-constrained sampling.
+ * - Thread count set before each unit from the cores the process may use at that moment.
  * - Cancelling the calling coroutine aborts native inference instead of waiting for it to finish.
  * - Clean, idempotent native resource release via [close].
  */
@@ -171,6 +188,8 @@ class LlamaCppEngine private constructor(
                 }
 
                 try {
+                    applyThreadCount()
+
                     val effectiveContextSize = minOf(contextSize, options.contextSize)
                     val promptBudget = LocalLlmContextTruncator.computePromptTokenBudget(
                         contextSize = effectiveContextSize,
@@ -236,6 +255,11 @@ class LlamaCppEngine private constructor(
         }
     }
 
+    /** Call before each unit, during an active native call: Android can change the allowed cores between units. */
+    private fun applyThreadCount() {
+        bridge.setThreadCount(handle, threadCountFor(bridge.allowedCores()))
+    }
+
     override fun close() {
         val shouldFree = synchronized(handleLock) {
             if (isClosed) {
@@ -256,15 +280,15 @@ class LlamaCppEngine private constructor(
     }
 
     companion object {
-        fun defaultThreadCount(): Int =
-            Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        private const val MAX_THREADS = 6
+
+        private fun threadCountFor(allowedCores: Int): Int = allowedCores.coerceIn(1, MAX_THREADS)
 
         fun isNativeLibraryAvailable(): Boolean = JniLlamaCppBridge.isAvailable()
 
         fun load(
             modelFile: File,
             contextSize: Int = LocalLlmGenerationOptions.DEFAULT_CONTEXT_SIZE,
-            threads: Int = defaultThreadCount(),
             inferenceDispatcher: CoroutineDispatcher = Dispatchers.Default,
         ): LlamaCppEngine {
             require(modelFile.exists() && modelFile.isFile) {
@@ -277,7 +301,7 @@ class LlamaCppEngine private constructor(
             val handle = JniLlamaCppBridge.loadModel(
                 modelPath = modelFile.absolutePath,
                 contextSize = contextSize,
-                threads = threads.coerceAtLeast(1),
+                threads = threadCountFor(JniLlamaCppBridge.allowedCores()),
             )
             check(handle != 0L) {
                 "Failed to load GGUF model via llama.cpp: ${modelFile.name}"
