@@ -602,6 +602,14 @@ class EvaluationDatasetRepository(
         dao.cancelRunsInProgressAndQueueDataset(datasetId)
     }
 
+    /**
+     * Cancels runs left in progress, as [markQueued] does, when a job's worker starts. Only a RUNNING
+     * dataset returns to QUEUED, so a cancel that lands just before the worker starts is kept.
+     */
+    suspend fun markWorkerStarted(datasetId: Long) {
+        dao.cancelRunsInProgressAndRequeueRunningDataset(datasetId)
+    }
+
     suspend fun beginClassificationRun(
         datasetId: Long,
         modelName: String = DEFAULT_ONNX_MODEL_NAME,
