@@ -21,6 +21,20 @@ data class ScoredGroundTruthUnit(
     val scoresByLabel: Map<String, Float>,
 )
 
+/**
+ * Source-agnostic unit with ground-truth labels and a discrete single-label LLM prediction.
+ */
+data class DiscretePredictedGroundTruthUnit(
+    val unitId: Long,
+    val rowIndex: Int = 0,
+    val text: String,
+    val groundTruthLabels: List<String>,
+    val predictedCode: String?,
+    val predictedLabel: String?,
+    val rawOutput: String,
+    val parseStatus: LlmParseStatus,
+)
+
 data class LabelEvaluationMetrics(
     val label: String,
     val tp: Int,
@@ -50,7 +64,13 @@ data class EvaluationSummaryMetrics(
     val microPrecision: Double,
     val microRecall: Double,
     val microF1: Double,
-)
+    val invalidOutputCount: Int = 0,
+    val inferenceErrorCount: Int = 0,
+    val isDiscrete: Boolean = false,
+) {
+    val totalInvalidCount: Int
+        get() = invalidOutputCount + inferenceErrorCount
+}
 
 data class EvaluationUnitOutcome(
     val unitId: Long,
@@ -60,8 +80,15 @@ data class EvaluationUnitOutcome(
     val scoresByLabel: Map<String, Float>,
     val predictedLabels: List<String>,
     val outcomesByLabel: Map<String, ConfusionOutcome>,
+    val predictedCode: String? = null,
+    val rawOutput: String? = null,
+    val parseStatus: LlmParseStatus? = null,
 ) {
-    val isScored: Boolean get() = scoresByLabel.isNotEmpty()
+    val isScored: Boolean
+        get() = scoresByLabel.isNotEmpty() || parseStatus == LlmParseStatus.VALID
+
+    val isInvalidPrediction: Boolean
+        get() = parseStatus == LlmParseStatus.INVALID_OUTPUT || parseStatus == LlmParseStatus.INFERENCE_ERROR
 
     fun hasOutcome(outcome: ConfusionOutcome, label: String? = null): Boolean {
         if (label != null) {
@@ -169,6 +196,161 @@ object EvaluationMetricsCalculator {
             )
         }
 
+        return EvaluationComputationResult(
+            summary = aggregateMetrics(
+                canonicalLabels = canonicalLabels,
+                unitOutcomes = unitOutcomes,
+                threshold = clampedThreshold,
+                evaluatedUnitCount = unitOutcomes.count { it.isScored },
+            ),
+            unitOutcomes = unitOutcomes,
+        )
+    }
+
+    fun evaluateLlmRun(
+        run: EvaluationRun,
+        units: List<EvaluationUnit>,
+        predictions: List<EvaluationLlmPrediction>,
+    ): EvaluationComputationResult {
+        val predictionsByUnitId = predictions.associateBy { it.unitId }
+        val predictedUnits = units
+            .filter { it.isLabeled }
+            .mapNotNull { unit ->
+                val prediction = predictionsByUnitId[unit.id] ?: return@mapNotNull null
+                DiscretePredictedGroundTruthUnit(
+                    unitId = unit.id,
+                    rowIndex = unit.rowIndex,
+                    text = unit.text,
+                    groundTruthLabels = unit.groundTruthLabels,
+                    predictedCode = prediction.predictedCode,
+                    predictedLabel = prediction.predictedLabel,
+                    rawOutput = prediction.rawOutput,
+                    parseStatus = prediction.parseStatus,
+                )
+            }
+        return evaluateDiscreteUnits(
+            candidateLabels = run.effectiveLabels,
+            units = predictedUnits,
+            negativeClassLabel = run.negativeClassLabel,
+        )
+    }
+
+    fun evaluateDiscreteUnits(
+        candidateLabels: List<String>,
+        units: List<DiscretePredictedGroundTruthUnit>,
+        negativeClassLabel: String? = null,
+    ): EvaluationComputationResult {
+        val canonicalLabels = resolveCanonicalDiscreteLabels(
+            candidateLabels = candidateLabels,
+            units = units,
+            negativeClassLabel = negativeClassLabel,
+        )
+        val canonicalByLower = canonicalLabels.associateBy { it.lowercase() }
+        val resolvedNegativeClass = negativeClassLabel
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { canonicalByLower[it.lowercase()] ?: it }
+
+        var invalidOutputCount = 0
+        var inferenceErrorCount = 0
+
+        val unitOutcomes = units.map { unit ->
+            val rawTruth = unit.groundTruthLabels
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+
+            val alignedTruth = if (rawTruth.isEmpty() && resolvedNegativeClass != null) {
+                listOf(resolvedNegativeClass)
+            } else {
+                rawTruth
+            }
+            val normalizedTruth = alignedTruth.map { it.lowercase() }.toSet()
+
+            val matchedCanonicalPredicted = if (unit.parseStatus == LlmParseStatus.VALID) {
+                unit.predictedLabel
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { canonicalByLower[it.lowercase()] }
+            } else {
+                null
+            }
+
+            val effectiveStatus = when {
+                unit.parseStatus == LlmParseStatus.INFERENCE_ERROR -> LlmParseStatus.INFERENCE_ERROR
+                unit.parseStatus == LlmParseStatus.VALID && matchedCanonicalPredicted != null -> LlmParseStatus.VALID
+                else -> LlmParseStatus.INVALID_OUTPUT
+            }
+
+            if (effectiveStatus != LlmParseStatus.VALID) {
+                if (effectiveStatus == LlmParseStatus.INFERENCE_ERROR) {
+                    inferenceErrorCount++
+                } else {
+                    invalidOutputCount++
+                }
+                EvaluationUnitOutcome(
+                    unitId = unit.unitId,
+                    rowIndex = unit.rowIndex,
+                    text = unit.text,
+                    groundTruthLabels = alignedTruth,
+                    scoresByLabel = emptyMap(),
+                    predictedLabels = emptyList(),
+                    outcomesByLabel = emptyMap(),
+                    predictedCode = unit.predictedCode,
+                    rawOutput = unit.rawOutput,
+                    parseStatus = effectiveStatus,
+                )
+            } else {
+                val predictedLower = matchedCanonicalPredicted!!.lowercase()
+                val outcomesByLabel = LinkedHashMap<String, ConfusionOutcome>()
+                for (label in canonicalLabels) {
+                    val key = label.lowercase()
+                    val predictedPositive = key == predictedLower
+                    val actualPositive = key in normalizedTruth
+                    outcomesByLabel[label] = when {
+                        predictedPositive && actualPositive -> ConfusionOutcome.TRUE_POSITIVE
+                        predictedPositive && !actualPositive -> ConfusionOutcome.FALSE_POSITIVE
+                        !predictedPositive && !actualPositive -> ConfusionOutcome.TRUE_NEGATIVE
+                        else -> ConfusionOutcome.FALSE_NEGATIVE
+                    }
+                }
+                EvaluationUnitOutcome(
+                    unitId = unit.unitId,
+                    rowIndex = unit.rowIndex,
+                    text = unit.text,
+                    groundTruthLabels = alignedTruth,
+                    scoresByLabel = emptyMap(),
+                    predictedLabels = listOf(matchedCanonicalPredicted),
+                    outcomesByLabel = outcomesByLabel,
+                    predictedCode = unit.predictedCode,
+                    rawOutput = unit.rawOutput,
+                    parseStatus = LlmParseStatus.VALID,
+                )
+            }
+        }
+
+        return EvaluationComputationResult(
+            summary = aggregateMetrics(
+                canonicalLabels = canonicalLabels,
+                unitOutcomes = unitOutcomes,
+                threshold = 0f,
+                evaluatedUnitCount = unitOutcomes.count { it.parseStatus == LlmParseStatus.VALID },
+                invalidOutputCount = invalidOutputCount,
+                inferenceErrorCount = inferenceErrorCount,
+                isDiscrete = true,
+            ),
+            unitOutcomes = unitOutcomes,
+        )
+    }
+
+    private fun aggregateMetrics(
+        canonicalLabels: List<String>,
+        unitOutcomes: List<EvaluationUnitOutcome>,
+        threshold: Float,
+        evaluatedUnitCount: Int,
+        invalidOutputCount: Int = 0,
+        inferenceErrorCount: Int = 0,
+        isDiscrete: Boolean = false,
+    ): EvaluationSummaryMetrics {
         val perLabel = canonicalLabels.map { label ->
             var tp = 0
             var fp = 0
@@ -210,25 +392,23 @@ object EvaluationMetricsCalculator {
         val macroRecall = if (perLabel.isEmpty()) 0.0 else perLabel.map { it.recall }.average()
         val macroF1 = if (perLabel.isEmpty()) 0.0 else perLabel.map { it.f1 }.average()
 
-        val evaluatedUnitCount = unitOutcomes.count { it.isScored }
-
-        return EvaluationComputationResult(
-            summary = EvaluationSummaryMetrics(
-                threshold = clampedThreshold,
-                evaluatedUnitCount = evaluatedUnitCount,
-                perLabel = perLabel,
-                macroPrecision = macroPrecision,
-                macroRecall = macroRecall,
-                macroF1 = macroF1,
-                microTp = microTp,
-                microFp = microFp,
-                microTn = microTn,
-                microFn = microFn,
-                microPrecision = microPrecision,
-                microRecall = microRecall,
-                microF1 = microF1,
-            ),
-            unitOutcomes = unitOutcomes,
+        return EvaluationSummaryMetrics(
+            threshold = threshold,
+            evaluatedUnitCount = evaluatedUnitCount,
+            perLabel = perLabel,
+            macroPrecision = macroPrecision,
+            macroRecall = macroRecall,
+            macroF1 = macroF1,
+            microTp = microTp,
+            microFp = microFp,
+            microTn = microTn,
+            microFn = microFn,
+            microPrecision = microPrecision,
+            microRecall = microRecall,
+            microF1 = microF1,
+            invalidOutputCount = invalidOutputCount,
+            inferenceErrorCount = inferenceErrorCount,
+            isDiscrete = isDiscrete,
         )
     }
 
@@ -241,11 +421,49 @@ object EvaluationMetricsCalculator {
         val trimmedQuery = searchQuery.trim()
         return unitOutcomes.filter { unit ->
             val matchesOutcome = unit.hasOutcome(outcome = outcome, label = label)
-            val matchesQuery = trimmedQuery.isEmpty() ||
-                unit.text.contains(trimmedQuery, ignoreCase = true) ||
-                unit.groundTruthLabels.any { it.contains(trimmedQuery, ignoreCase = true) }
+            val matchesQuery = matchesSearchQuery(unit, trimmedQuery)
             matchesOutcome && matchesQuery
         }
+    }
+
+    fun filterInvalidDrillDown(
+        unitOutcomes: List<EvaluationUnitOutcome>,
+        searchQuery: String = "",
+    ): List<EvaluationUnitOutcome> {
+        val trimmedQuery = searchQuery.trim()
+        return unitOutcomes.filter { unit ->
+            unit.isInvalidPrediction && matchesSearchQuery(unit, trimmedQuery)
+        }
+    }
+
+    private fun matchesSearchQuery(unit: EvaluationUnitOutcome, trimmedQuery: String): Boolean {
+        if (trimmedQuery.isEmpty()) return true
+        return unit.text.contains(trimmedQuery, ignoreCase = true) ||
+            unit.groundTruthLabels.any { it.contains(trimmedQuery, ignoreCase = true) } ||
+            (unit.rawOutput?.contains(trimmedQuery, ignoreCase = true) == true)
+    }
+
+    private fun resolveCanonicalDiscreteLabels(
+        candidateLabels: List<String>,
+        units: List<DiscretePredictedGroundTruthUnit>,
+        negativeClassLabel: String?,
+    ): List<String> {
+        val map = LinkedHashMap<String, String>()
+        candidateLabels.forEach { raw ->
+            val trimmed = raw.trim()
+            if (trimmed.isNotEmpty()) {
+                map.putIfAbsent(trimmed.lowercase(), trimmed)
+            }
+        }
+        negativeClassLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { neg ->
+            map.putIfAbsent(neg.lowercase(), neg)
+        }
+        units.forEach { unit ->
+            unit.predictedLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { pred ->
+                map.putIfAbsent(pred.lowercase(), pred)
+            }
+        }
+        return map.values.toList()
     }
 
     private fun resolveCanonicalLabels(

@@ -5,6 +5,9 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.screen.classifier.ClassifierApplication
+import com.screen.classifier.classifier.LocalLlmGenerateFn
+import com.screen.classifier.classifier.LocalLlmGenerationOptions
+import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.SessionClassificationRepository
 import com.screen.classifier.domain.Clock
@@ -15,6 +18,9 @@ data class SessionWorkerDependencies(
     val contentUnitRepository: ContentUnitRepository,
     val classificationRepository: SessionClassificationRepository,
     val classifyUnit: ZeroShotClassifyFn,
+    val generateLlm: LocalLlmGenerateFn? = null,
+    val llmContextSize: Int = LocalLlmGenerationOptions.DEFAULT_CONTEXT_SIZE,
+    val prepareLlm: (suspend () -> Result<LocalLlmStatus.Loaded>)? = null,
     val clock: Clock = SystemClock,
 )
 
@@ -32,10 +38,38 @@ class SessionClassificationWorker(
         }
 
         val deps = dependenciesProvider(applicationContext)
+        val existingRun = deps.classificationRepository.getRun(runId)
+        var effectiveContextSize = deps.llmContextSize
+
+        if (existingRun != null && existingRun.isLlm && deps.prepareLlm != null) {
+            val loaded = deps.prepareLlm.invoke().getOrElse { err ->
+                val message = err.message?.takeIf { it.isNotBlank() }
+                    ?: "Failed to load local LLM model."
+                deps.classificationRepository.markRunFailed(
+                    runId = runId,
+                    processedUnits = 0,
+                    totalUnits = existingRun.totalUnits,
+                    errorMessage = message,
+                )
+                return Result.failure(
+                    workDataOf(
+                        KEY_SESSION_ID to existingRun.sessionId,
+                        KEY_RUN_ID to runId,
+                        KEY_PROCESSED_UNITS to 0,
+                        KEY_TOTAL_UNITS to existingRun.totalUnits,
+                        KEY_ERROR_MESSAGE to message,
+                    ),
+                )
+            }
+            effectiveContextSize = loaded.contextSize
+        }
+
         val runner = SessionClassificationRunner(
             contentUnitRepository = deps.contentUnitRepository,
             classificationRepository = deps.classificationRepository,
             classifyUnit = deps.classifyUnit,
+            generateLlm = deps.generateLlm,
+            llmContextSize = effectiveContextSize,
             clock = deps.clock,
         )
 
@@ -100,6 +134,14 @@ class SessionClassificationWorker(
                         hypothesisTemplate = hypothesisTemplate,
                     )
                 },
+                generateLlm = { input, grammar, options ->
+                    app.localLlmManager.generate(
+                        input = input,
+                        gbnfGrammar = grammar,
+                        options = options,
+                    )
+                },
+                prepareLlm = { app.localLlmManager.ensureModelLoaded() },
             )
         }
     }

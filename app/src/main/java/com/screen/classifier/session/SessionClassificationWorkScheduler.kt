@@ -7,6 +7,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.SessionClassificationRepository
+import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.SessionClassificationStatus
 
 interface SessionClassificationWorkScheduler {
@@ -16,6 +17,14 @@ interface SessionClassificationWorkScheduler {
         candidateLabels: List<String>,
         hypothesisTemplate: String,
     ): Long
+
+    suspend fun enqueueLlmClassification(
+        sessionId: Long,
+        modelName: String,
+        prompt: ClassificationPrompt,
+    ): Long {
+        throw UnsupportedOperationException("Local LLM session scheduling is not configured.")
+    }
 
     suspend fun cancelClassification(sessionId: Long)
 }
@@ -41,6 +50,28 @@ class WorkManagerSessionClassificationScheduler(
             totalUnits = totalUnits,
         )
 
+        enqueueWorker(sessionId = sessionId, runId = runId)
+        return runId
+    }
+
+    override suspend fun enqueueLlmClassification(
+        sessionId: Long,
+        modelName: String,
+        prompt: ClassificationPrompt,
+    ): Long {
+        val totalUnits = contentUnitRepository.getContentUnitsForSession(sessionId).size
+        val runId = classificationRepository.createQueuedLlmRun(
+            sessionId = sessionId,
+            modelName = modelName,
+            prompt = prompt,
+            totalUnits = totalUnits,
+        )
+
+        enqueueWorker(sessionId = sessionId, runId = runId)
+        return runId
+    }
+
+    private fun enqueueWorker(sessionId: Long, runId: Long) {
         val request = OneTimeWorkRequestBuilder<SessionClassificationWorker>()
             .setInputData(
                 workDataOf(
@@ -57,7 +88,6 @@ class WorkManagerSessionClassificationScheduler(
             ExistingWorkPolicy.REPLACE,
             request,
         )
-        return runId
     }
 
     override suspend fun cancelClassification(sessionId: Long) {

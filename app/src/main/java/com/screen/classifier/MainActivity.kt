@@ -40,8 +40,10 @@ import com.screen.classifier.ui.EvaluationDatasetsScreen
 import com.screen.classifier.ui.EvaluationDatasetsViewModel
 import com.screen.classifier.ui.InspectorScreen
 import com.screen.classifier.ui.InspectorViewModel
-import com.screen.classifier.ui.ModelSetupScreen
+import com.screen.classifier.ui.LocalLlmSetupViewModel
 import com.screen.classifier.ui.ModelSetupViewModel
+import com.screen.classifier.ui.ModelSubTab
+import com.screen.classifier.ui.ModelTabScreen
 import com.screen.classifier.ui.SessionDetailScreen
 import com.screen.classifier.ui.SessionDetailViewModel
 import com.screen.classifier.ui.SessionListScreen
@@ -67,6 +69,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             ClassifierTheme {
                 var selectedTab by rememberSaveable { mutableStateOf(MainTab.SESSIONS) }
+                var selectedModelSubTab by rememberSaveable { mutableStateOf(ModelSubTab.ONNX_ZERO_SHOT) }
                 var selectedSessionId by rememberSaveable { mutableStateOf<Long?>(null) }
                 var selectedDatasetId by rememberSaveable { mutableStateOf<Long?>(null) }
 
@@ -105,6 +108,13 @@ class MainActivity : ComponentActivity() {
                     ),
                 )
 
+                val localLlmSetupViewModel: LocalLlmSetupViewModel = viewModel(
+                    factory = LocalLlmSetupViewModel.Factory(
+                        localLlmManager = app.localLlmManager,
+                        promptRepository = app.classificationPromptRepository,
+                    ),
+                )
+
                 val evaluationDatasetsViewModel: EvaluationDatasetsViewModel = viewModel(
                     factory = EvaluationDatasetsViewModel.Factory(
                         repository = app.evaluationDatasetRepository,
@@ -112,8 +122,19 @@ class MainActivity : ComponentActivity() {
                         sessionClassificationRepository = app.sessionClassificationRepository,
                         workScheduler = app.evaluationWorkScheduler,
                         classifierManager = app.classifierManager,
+                        localLlmManager = app.localLlmManager,
+                        promptRepository = app.classificationPromptRepository,
                     ),
                 )
+
+                val navigateToModelSetup: (ModelSubTab) -> Unit = { subTab ->
+                    selectedModelSubTab = subTab
+                    selectedTab = MainTab.MODEL
+                    when (subTab) {
+                        ModelSubTab.ONNX_ZERO_SHOT -> modelSetupViewModel.refresh()
+                        ModelSubTab.LOCAL_LLM -> localLlmSetupViewModel.refresh()
+                    }
+                }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
@@ -122,6 +143,7 @@ class MainActivity : ComponentActivity() {
                             sessionListViewModel.refreshAccessibilityStatus()
                             inspectorViewModel.refresh()
                             modelSetupViewModel.refresh()
+                            localLlmSetupViewModel.refresh()
                             evaluationDatasetsViewModel.refreshModelStatus()
                         }
                     }
@@ -134,6 +156,7 @@ class MainActivity : ComponentActivity() {
                 val sessionListUiState by sessionListViewModel.uiState.collectAsStateWithLifecycle()
                 val inspectorUiState by inspectorViewModel.uiState.collectAsStateWithLifecycle()
                 val modelSetupUiState by modelSetupViewModel.uiState.collectAsStateWithLifecycle()
+                val localLlmSetupUiState by localLlmSetupViewModel.uiState.collectAsStateWithLifecycle()
                 val evaluationUiState by evaluationDatasetsViewModel.uiState.collectAsStateWithLifecycle()
 
                 Scaffold(
@@ -207,6 +230,7 @@ class MainActivity : ComponentActivity() {
                                 onClick = {
                                     selectedTab = MainTab.MODEL
                                     modelSetupViewModel.refresh()
+                                    localLlmSetupViewModel.refresh()
                                 },
                                 icon = {
                                     Icon(
@@ -247,6 +271,8 @@ class MainActivity : ComponentActivity() {
                                         workScheduler = app.sessionClassificationScheduler,
                                         classifierManager = app.classifierManager,
                                         csvExporter = app.sessionCsvExporter,
+                                        localLlmManager = app.localLlmManager,
+                                        promptRepository = app.classificationPromptRepository,
                                     ),
                                 )
                                 val detailUiState by detailViewModel.uiState.collectAsStateWithLifecycle()
@@ -254,9 +280,12 @@ class MainActivity : ComponentActivity() {
                                     uiState = detailUiState,
                                     onSelectType = detailViewModel::selectType,
                                     onSearchQueryChanged = detailViewModel::updateSearchQuery,
+                                    onSelectBackend = detailViewModel::selectBackend,
+                                    onSelectPrompt = detailViewModel::selectPrompt,
                                     onCandidateLabelsChanged = detailViewModel::updateCandidateLabelsText,
                                     onRunClassification = detailViewModel::runClassification,
                                     onCancelClassification = detailViewModel::cancelClassification,
+                                    onOpenModelSetup = navigateToModelSetup,
                                     onThresholdChanged = detailViewModel::updateConfidenceThreshold,
                                     onSelectResultFilter = detailViewModel::selectResultFilter,
                                     onExportSessionToUri = { uri ->
@@ -302,6 +331,8 @@ class MainActivity : ComponentActivity() {
                                         workScheduler = app.evaluationWorkScheduler,
                                         classifierManager = app.classifierManager,
                                         csvExporter = app.evaluationCsvExporter,
+                                        localLlmManager = app.localLlmManager,
+                                        promptRepository = app.classificationPromptRepository,
                                     ),
                                 )
                                 val detailUiState by detailViewModel.uiState.collectAsStateWithLifecycle()
@@ -324,13 +355,20 @@ class MainActivity : ComponentActivity() {
                                     onToggleEditSessionSelection = detailViewModel::toggleEditSessionSelection,
                                     onToggleEditSelectAllSessions = detailViewModel::toggleEditSelectAllSessions,
                                     onConfirmEditSessions = detailViewModel::confirmEditSessions,
+                                    onSelectBackend = detailViewModel::selectBackend,
+                                    onSelectPrompt = detailViewModel::selectPrompt,
+                                    onSelectRun = detailViewModel::selectRun,
+                                    onDeleteRun = detailViewModel::deleteRun,
                                     onOpenErrorDrillDown = detailViewModel::openErrorDrillDown,
+                                    onOpenInvalidOutputsDrillDown = detailViewModel::openInvalidOutputsDrillDown,
                                     onCloseErrorDrillDown = detailViewModel::closeErrorDrillDown,
                                     onDrillDownOutcomeChanged = detailViewModel::updateDrillDownOutcome,
+                                    onDrillDownShowInvalidChanged = detailViewModel::updateDrillDownShowInvalid,
                                     onDrillDownLabelChanged = detailViewModel::updateDrillDownLabel,
                                     onDrillDownSearchQueryChanged = detailViewModel::updateDrillDownSearchQuery,
                                     onRunClassification = detailViewModel::runClassification,
                                     onCancelClassification = detailViewModel::cancelClassification,
+                                    onOpenModelSetup = navigateToModelSetup,
                                     onExportPredictionsToUri = { uri ->
                                         detailViewModel.exportPredictionsToUri(this, uri)
                                     },
@@ -366,16 +404,26 @@ class MainActivity : ComponentActivity() {
                                         selectedDatasetId = datasetId
                                     },
                                     onRunClassification = evaluationDatasetsViewModel::runClassification,
+                                    onRunLlmClassification = evaluationDatasetsViewModel::runLlmClassification,
                                     onCancelClassification = evaluationDatasetsViewModel::cancelClassification,
                                     onDeleteDataset = evaluationDatasetsViewModel::deleteDataset,
+                                    onOpenModelSetup = navigateToModelSetup,
                                     onDismissMessages = evaluationDatasetsViewModel::dismissMessages,
                                     modifier = Modifier.padding(innerPadding),
                                 )
                             }
                         }
                         MainTab.MODEL -> {
-                            ModelSetupScreen(
-                                uiState = modelSetupUiState,
+                            ModelTabScreen(
+                                selectedSubTab = selectedModelSubTab,
+                                onSelectSubTab = { subTab ->
+                                    selectedModelSubTab = subTab
+                                    when (subTab) {
+                                        ModelSubTab.ONNX_ZERO_SHOT -> modelSetupViewModel.refresh()
+                                        ModelSubTab.LOCAL_LLM -> localLlmSetupViewModel.refresh()
+                                    }
+                                },
+                                onnxUiState = modelSetupUiState,
                                 onImportOnnxModel = { uri ->
                                     modelSetupViewModel.importOnnxModel(this, uri)
                                 },
@@ -385,13 +433,36 @@ class MainActivity : ComponentActivity() {
                                 onImportConfig = { uri ->
                                     modelSetupViewModel.importConfig(this, uri)
                                 },
-                                onLoadModel = modelSetupViewModel::loadModel,
-                                onUnloadModel = modelSetupViewModel::unloadModel,
-                                onRefresh = modelSetupViewModel::refresh,
-                                onClearFiles = modelSetupViewModel::clearModelFiles,
-                                onTestTextChanged = modelSetupViewModel::updateTestText,
-                                onCandidateLabelsChanged = modelSetupViewModel::updateCandidateLabels,
-                                onRunTest = modelSetupViewModel::runTestClassification,
+                                onLoadOnnxModel = modelSetupViewModel::loadModel,
+                                onUnloadOnnxModel = modelSetupViewModel::unloadModel,
+                                onRefreshOnnx = modelSetupViewModel::refresh,
+                                onClearOnnxFiles = modelSetupViewModel::clearModelFiles,
+                                onOnnxTestTextChanged = modelSetupViewModel::updateTestText,
+                                onOnnxCandidateLabelsChanged = modelSetupViewModel::updateCandidateLabels,
+                                onRunOnnxTest = modelSetupViewModel::runTestClassification,
+                                localLlmUiState = localLlmSetupUiState,
+                                onImportGgufModel = { uri ->
+                                    localLlmSetupViewModel.importGgufModel(this, uri)
+                                },
+                                onLoadLocalLlm = localLlmSetupViewModel::loadModel,
+                                onUnloadLocalLlm = localLlmSetupViewModel::unloadModel,
+                                onRefreshLocalLlm = localLlmSetupViewModel::refresh,
+                                onClearLocalLlmFiles = localLlmSetupViewModel::clearModelFiles,
+                                onOpenCreatePrompt = localLlmSetupViewModel::openCreatePromptEditor,
+                                onOpenEditPrompt = localLlmSetupViewModel::openEditPromptEditor,
+                                onDismissPromptEditor = localLlmSetupViewModel::dismissPromptEditor,
+                                onUpdateEditorName = localLlmSetupViewModel::updateEditorName,
+                                onUpdateEditorInstructions = localLlmSetupViewModel::updateEditorInstructions,
+                                onUpdateEditorClassLabel = localLlmSetupViewModel::updateEditorClassLabel,
+                                onUpdateEditorClassCode = localLlmSetupViewModel::updateEditorClassCode,
+                                onAddEditorClassRow = localLlmSetupViewModel::addEditorClassRow,
+                                onRemoveEditorClassRow = localLlmSetupViewModel::removeEditorClassRow,
+                                onSelectEditorNegativeClass = localLlmSetupViewModel::selectEditorNegativeClass,
+                                onSavePromptEditor = localLlmSetupViewModel::savePromptEditor,
+                                onDeletePrompt = localLlmSetupViewModel::deletePrompt,
+                                onSelectTestPrompt = localLlmSetupViewModel::selectTestPrompt,
+                                onLocalLlmTestTextChanged = localLlmSetupViewModel::updateTestText,
+                                onRunLocalLlmTest = localLlmSetupViewModel::runAdHocTest,
                                 modifier = Modifier.padding(innerPadding),
                             )
                         }

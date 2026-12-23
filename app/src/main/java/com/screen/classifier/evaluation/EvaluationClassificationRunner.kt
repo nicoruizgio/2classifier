@@ -1,9 +1,16 @@
 package com.screen.classifier.evaluation
 
+import com.screen.classifier.classifier.GbnfGrammarBuilder
+import com.screen.classifier.classifier.LocalLlmBatchClassifier
+import com.screen.classifier.classifier.LocalLlmEngine
+import com.screen.classifier.classifier.LocalLlmGenerateFn
+import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.classifier.ZeroShotClassifier
 import com.screen.classifier.data.EvaluationDatasetRepository
+import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.Clock
+import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -16,6 +23,7 @@ sealed interface EvaluationRunOutcome {
         val datasetId: Long,
         val completedUnits: Int,
         val totalUnits: Int,
+        val runId: Long? = null,
     ) : EvaluationRunOutcome
 
     data class Failed(
@@ -23,6 +31,7 @@ sealed interface EvaluationRunOutcome {
         val completedUnits: Int,
         val totalUnits: Int,
         val errorMessage: String,
+        val runId: Long? = null,
     ) : EvaluationRunOutcome
 }
 
@@ -33,12 +42,16 @@ typealias ZeroShotClassifyFn = suspend (
 ) -> Result<ZeroShotClassificationResult>
 
 /**
- * Runs on-device zero-shot classification across every unit in an Evaluation Dataset,
- * persisting raw probability scores per `(unit, label)` and reporting progress.
+ * Runs on-device classification (ONNX zero-shot or Local LLM with a Classification Prompt)
+ * across every unit in an Evaluation Dataset, persisting per-unit outputs and reporting progress.
  */
 class EvaluationClassificationRunner(
     private val repository: EvaluationDatasetRepository,
-    private val classifyUnit: ZeroShotClassifyFn,
+    private val classifyUnit: ZeroShotClassifyFn = { _, _, _ ->
+        Result.failure(IllegalStateException("ONNX classifier is not configured."))
+    },
+    private val generateLlm: LocalLlmGenerateFn? = null,
+    private val llmContextSize: Int = LocalLlmGenerationOptions.DEFAULT_CONTEXT_SIZE,
     private val clock: Clock = SystemClock,
 ) {
 
@@ -57,6 +70,23 @@ class EvaluationClassificationRunner(
                 )
             }
         },
+        clock = clock,
+    )
+
+    constructor(
+        repository: EvaluationDatasetRepository,
+        localLlmEngine: LocalLlmEngine,
+        clock: Clock = SystemClock,
+    ) : this(
+        repository = repository,
+        generateLlm = { input, grammar, options ->
+            localLlmEngine.generate(
+                input = input,
+                gbnfGrammar = grammar,
+                options = options,
+            )
+        },
+        llmContextSize = localLlmEngine.contextSize,
         clock = clock,
     )
 
@@ -96,7 +126,10 @@ class EvaluationClassificationRunner(
             ?.takeIf { it.isNotEmpty() }
             ?: dataset.hypothesisTemplate
 
-        repository.beginClassificationRun(datasetId)
+        val runId = repository.beginClassificationRun(
+            datasetId = datasetId,
+            hypothesisTemplateOverride = hypothesisTemplate,
+        )
         onProgress(0, units.size)
 
         var completedCount = 0
@@ -110,9 +143,10 @@ class EvaluationClassificationRunner(
                     val message = error.message?.takeIf { it.isNotBlank() }
                         ?: "Classification failed (${error.javaClass.simpleName})"
                     withContext(NonCancellable) {
-                        repository.markFailed(
+                        repository.markRunFailed(
+                            runId = runId,
                             datasetId = datasetId,
-                            classifiedUnitCount = completedCount,
+                            processedUnits = completedCount,
                             errorMessage = message,
                         )
                     }
@@ -121,6 +155,7 @@ class EvaluationClassificationRunner(
                         completedUnits = completedCount,
                         totalUnits = units.size,
                         errorMessage = message,
+                        runId = runId,
                     )
                 }
 
@@ -128,40 +163,165 @@ class EvaluationClassificationRunner(
 
                 completedCount++
                 if (dataset.isSessionBacked) {
-                    repository.recordSessionUnitScores(
+                    repository.recordRunSessionUnitScores(
+                        runId = runId,
                         datasetId = datasetId,
                         contentUnitId = unit.id,
                         scores = classification.scores,
-                        completedUnitsCount = completedCount,
+                        processedUnits = completedCount,
                         scoredAtMillis = clock.nowMillis(),
                     )
                 } else {
-                    repository.recordUnitScores(
+                    repository.recordRunUnitScores(
+                        runId = runId,
                         datasetId = datasetId,
                         unitId = unit.id,
                         scores = classification.scores,
-                        completedUnitsCount = completedCount,
+                        processedUnits = completedCount,
                         scoredAtMillis = clock.nowMillis(),
                     )
                 }
                 onProgress(completedCount, units.size)
             }
 
-            repository.markCompleted(
+            repository.markRunCompleted(
+                runId = runId,
                 datasetId = datasetId,
-                classifiedUnitCount = completedCount,
+                processedUnits = completedCount,
                 completedAtMillis = clock.nowMillis(),
             )
             return EvaluationRunOutcome.Completed(
                 datasetId = datasetId,
                 completedUnits = completedCount,
                 totalUnits = units.size,
+                runId = runId,
             )
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
-                repository.markCancelled(
+                repository.markRunCancelled(
+                    runId = runId,
                     datasetId = datasetId,
-                    classifiedUnitCount = completedCount,
+                    processedUnits = completedCount,
+                )
+            }
+            throw cancelled
+        }
+    }
+
+    suspend fun runLlm(
+        datasetId: Long,
+        prompt: ClassificationPrompt,
+        modelName: String,
+        onProgress: suspend (completedUnits: Int, totalUnits: Int) -> Unit = { _, _ -> },
+    ): EvaluationRunOutcome {
+        val dataset = repository.getDataset(datasetId)
+            ?: return EvaluationRunOutcome.Failed(
+                datasetId = datasetId,
+                completedUnits = 0,
+                totalUnits = 0,
+                errorMessage = "Evaluation Dataset #$datasetId not found.",
+            )
+
+        val units = if (dataset.isSessionBacked) {
+            repository.getSessionContentUnits(datasetId).map { ClassifiableUnit(it.id, it.text) }
+        } else {
+            repository.getUnits(datasetId).map { ClassifiableUnit(it.id, it.text) }
+        }
+        if (units.isEmpty()) {
+            val message = "Evaluation Dataset '${dataset.name}' has no units to classify."
+            repository.markFailed(datasetId, 0, message)
+            return EvaluationRunOutcome.Failed(datasetId, 0, 0, message)
+        }
+
+        if (prompt.classes.isEmpty()) {
+            val message = "Classification Prompt '${prompt.name}' has no output classes."
+            repository.markFailed(datasetId, 0, message)
+            return EvaluationRunOutcome.Failed(datasetId, 0, units.size, message)
+        }
+
+        val llmGenerate = generateLlm
+            ?: run {
+                val message = "Local LLM engine is not configured."
+                repository.markFailed(datasetId, 0, message)
+                return EvaluationRunOutcome.Failed(datasetId, 0, units.size, message)
+            }
+
+        val gbnfGrammar = GbnfGrammarBuilder.buildFromClasses(prompt.classes)
+        val generationOptions = LocalLlmGenerationOptions(contextSize = llmContextSize)
+
+        val runId = repository.createLlmRun(
+            datasetId = datasetId,
+            modelName = modelName,
+            prompt = prompt,
+            totalUnits = units.size,
+            status = EvaluationClassificationStatus.RUNNING,
+            createdAtMillis = clock.nowMillis(),
+        )
+        onProgress(0, units.size)
+
+        var completedCount = 0
+        try {
+            for (unit in units) {
+                currentCoroutineContext().ensureActive()
+
+                val classification = LocalLlmBatchClassifier.classifyUnit(
+                    instructions = prompt.instructions,
+                    classes = prompt.classes,
+                    contentUnitText = unit.text,
+                    gbnfGrammar = gbnfGrammar,
+                    generate = llmGenerate,
+                    options = generationOptions,
+                )
+
+                currentCoroutineContext().ensureActive()
+
+                completedCount++
+                if (dataset.isSessionBacked) {
+                    repository.recordRunSessionLlmPrediction(
+                        runId = runId,
+                        datasetId = datasetId,
+                        contentUnitId = unit.id,
+                        predictedCode = classification.predictedCode,
+                        predictedLabel = classification.predictedLabel,
+                        rawOutput = classification.rawOutput,
+                        parseStatus = classification.parseStatus,
+                        processedUnits = completedCount,
+                        scoredAtMillis = clock.nowMillis(),
+                    )
+                } else {
+                    repository.recordRunLlmPrediction(
+                        runId = runId,
+                        datasetId = datasetId,
+                        unitId = unit.id,
+                        predictedCode = classification.predictedCode,
+                        predictedLabel = classification.predictedLabel,
+                        rawOutput = classification.rawOutput,
+                        parseStatus = classification.parseStatus,
+                        processedUnits = completedCount,
+                        scoredAtMillis = clock.nowMillis(),
+                    )
+                }
+                onProgress(completedCount, units.size)
+            }
+
+            repository.markRunCompleted(
+                runId = runId,
+                datasetId = datasetId,
+                processedUnits = completedCount,
+                completedAtMillis = clock.nowMillis(),
+            )
+            return EvaluationRunOutcome.Completed(
+                datasetId = datasetId,
+                completedUnits = completedCount,
+                totalUnits = units.size,
+                runId = runId,
+            )
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) {
+                repository.markRunCancelled(
+                    runId = runId,
+                    datasetId = datasetId,
+                    processedUnits = completedCount,
                 )
             }
             throw cancelled

@@ -30,7 +30,26 @@ data class SessionClassificationRun(
     val createdAtMillis: Long,
     val completedAtMillis: Long? = null,
     val lastError: String? = null,
+    val backendType: ClassifierBackendType = ClassifierBackendType.ONNX,
+    val promptId: Long? = null,
+    val promptName: String? = null,
+    val promptInstructions: String? = null,
+    val promptClasses: List<ClassificationPromptClass> = emptyList(),
+    val negativeClassLabel: String? = null,
 ) {
+    val isOnnx: Boolean
+        get() = backendType == ClassifierBackendType.ONNX
+
+    val isLlm: Boolean
+        get() = backendType == ClassifierBackendType.LOCAL_LLM
+
+    val effectiveLabels: List<String>
+        get() = if (isLlm) {
+            promptClasses.map { it.label }
+        } else {
+            labels
+        }
+
     val progressFraction: Float
         get() = if (totalUnits <= 0) 0f else (processedUnits.toFloat() / totalUnits.toFloat()).coerceIn(0f, 1f)
 }
@@ -42,6 +61,18 @@ data class ContentUnitScore(
     val contentUnitId: Long,
     val label: String,
     val probability: Float,
+    val scoredAtMillis: Long,
+)
+
+data class ContentUnitLlmPrediction(
+    val id: Long,
+    val runId: Long,
+    val sessionId: Long,
+    val contentUnitId: Long,
+    val predictedCode: String?,
+    val predictedLabel: String?,
+    val rawOutput: String,
+    val parseStatus: LlmParseStatus,
     val scoredAtMillis: Long,
 )
 

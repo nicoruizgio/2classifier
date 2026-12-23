@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.screen.classifier.domain.ClassifierBackendType
 import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.EvaluationDataset
 import com.screen.classifier.domain.Session
@@ -80,12 +81,17 @@ fun EvaluationDatasetsScreen(
     onConfirmCreateSessionDataset: () -> Unit,
     onSelectDataset: (Long) -> Unit,
     onRunClassification: (Long) -> Unit,
+    onRunLlmClassification: (Long, Long) -> Unit,
     onCancelClassification: (Long) -> Unit,
     onDeleteDataset: (Long) -> Unit,
+    onOpenModelSetup: (ModelSubTab) -> Unit,
     onDismissMessages: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var datasetToDelete by remember { mutableStateOf<EvaluationDataset?>(null) }
+    var datasetToRun by remember { mutableStateOf<EvaluationDataset?>(null) }
+    var selectedRunBackend by remember { mutableStateOf(ClassifierBackendType.ONNX) }
+    var selectedRunPromptId by remember { mutableStateOf<Long?>(null) }
 
     val csvPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -116,7 +122,7 @@ fun EvaluationDatasetsScreen(
             )
         }
 
-        if (!uiState.isModelConfigured) {
+        if (!uiState.isAnyBackendConfigured) {
             item(key = "model_not_configured_card") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -132,7 +138,7 @@ fun EvaluationDatasetsScreen(
                         Icon(imageVector = Icons.Default.Warning, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Import an ONNX model and tokenizer in the Model tab to run on-device classification on Evaluation Datasets.",
+                            text = "Configure an ONNX model or a Local LLM (.gguf) + Classification Prompt in the Model tab to run on-device classification.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -241,14 +247,49 @@ fun EvaluationDatasetsScreen(
             ) { dataset ->
                 EvaluationDatasetCard(
                     dataset = dataset,
-                    isModelConfigured = uiState.isModelConfigured,
                     onOpen = { onSelectDataset(dataset.id) },
-                    onRun = { onRunClassification(dataset.id) },
+                    onRun = {
+                        if (selectedRunPromptId == null) {
+                            selectedRunPromptId = uiState.availablePrompts.firstOrNull()?.id
+                        }
+                        datasetToRun = dataset
+                    },
                     onCancel = { onCancelClassification(dataset.id) },
                     onDelete = { datasetToDelete = dataset },
                 )
             }
         }
+    }
+
+    val runningDataset = datasetToRun
+    if (runningDataset != null) {
+        val resolvedPromptId = selectedRunPromptId
+            ?.takeIf { id -> uiState.availablePrompts.any { it.id == id } }
+            ?: uiState.availablePrompts.firstOrNull()?.id
+        RunEvaluationClassifierDialog(
+            datasetName = runningDataset.name,
+            candidateLabels = runningDataset.candidateLabels,
+            selectedBackend = selectedRunBackend,
+            isOnnxConfigured = uiState.isModelConfigured,
+            isLocalLlmConfigured = uiState.isLocalLlmConfigured,
+            localLlmModelName = uiState.localLlmModelName,
+            availablePrompts = uiState.availablePrompts,
+            selectedPromptId = resolvedPromptId,
+            onSelectBackend = { selectedRunBackend = it },
+            onSelectPrompt = { selectedRunPromptId = it },
+            onOpenModelSetup = onOpenModelSetup,
+            onConfirmRun = {
+                when (selectedRunBackend) {
+                    ClassifierBackendType.ONNX -> onRunClassification(runningDataset.id)
+                    ClassifierBackendType.LOCAL_LLM -> {
+                        if (resolvedPromptId != null) {
+                            onRunLlmClassification(runningDataset.id, resolvedPromptId)
+                        }
+                    }
+                }
+            },
+            onDismiss = { datasetToRun = null },
+        )
     }
 
     val pending = uiState.pendingImport
@@ -380,7 +421,6 @@ private fun CreateEvaluationDatasetCard(
 @Composable
 private fun EvaluationDatasetCard(
     dataset: EvaluationDataset,
-    isModelConfigured: Boolean,
     onOpen: () -> Unit,
     onRun: () -> Unit,
     onCancel: () -> Unit,
@@ -540,7 +580,7 @@ private fun EvaluationDatasetCard(
                     if (isRerun) {
                         OutlinedButton(
                             onClick = onRun,
-                            enabled = isModelConfigured && dataset.unitCount > 0,
+                            enabled = dataset.unitCount > 0,
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
@@ -553,7 +593,7 @@ private fun EvaluationDatasetCard(
                     } else {
                         Button(
                             onClick = onRun,
-                            enabled = isModelConfigured && dataset.unitCount > 0,
+                            enabled = dataset.unitCount > 0,
                         ) {
                             Icon(
                                 imageVector = Icons.Default.PlayArrow,

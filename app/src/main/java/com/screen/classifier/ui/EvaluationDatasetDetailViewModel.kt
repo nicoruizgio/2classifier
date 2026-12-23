@@ -6,15 +6,23 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.screen.classifier.classifier.ClassifierManager
+import com.screen.classifier.classifier.LocalLlmManager
+import com.screen.classifier.classifier.LocalLlmStorageSnapshot
+import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.data.GroundTruthRepository
 import com.screen.classifier.data.SessionRepository
+import com.screen.classifier.domain.ClassificationPrompt
+import com.screen.classifier.domain.ClassifierBackendType
 import com.screen.classifier.domain.ConfusionOutcome
 import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.ContentUnit
 import com.screen.classifier.domain.ContentUnitGroundTruth
+import com.screen.classifier.domain.DiscretePredictedGroundTruthUnit
 import com.screen.classifier.domain.EvaluationDataset
+import com.screen.classifier.domain.EvaluationLlmPrediction
 import com.screen.classifier.domain.EvaluationMetricsCalculator
+import com.screen.classifier.domain.EvaluationRun
 import com.screen.classifier.domain.EvaluationScore
 import com.screen.classifier.domain.EvaluationSummaryMetrics
 import com.screen.classifier.domain.EvaluationUnit
@@ -26,10 +34,16 @@ import com.screen.classifier.evaluation.EvaluationWorkScheduler
 import com.screen.classifier.export.EvaluationCsvExporter
 import com.screen.classifier.export.SessionCsvSharer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -52,6 +66,7 @@ data class EvaluationLabelableUnit(
     val isLabeled: Boolean,
     val groundTruthLabels: List<String>,
     val scoresByLabel: Map<String, Float>,
+    val llmPrediction: EvaluationLlmPrediction? = null,
     val rowIndex: Int? = null,
     val sessionId: Long? = null,
     val contentType: ContentType? = null,
@@ -60,20 +75,25 @@ data class EvaluationLabelableUnit(
     val capturedAtMillis: Long? = null,
 ) {
     val isSessionUnit: Boolean get() = sessionId != null
-    val isScored: Boolean get() = scoresByLabel.isNotEmpty()
+    val isScored: Boolean get() = scoresByLabel.isNotEmpty() || llmPrediction != null
     val isExplicitNegative: Boolean get() = isLabeled && groundTruthLabels.isEmpty()
 
     fun predictedLabels(threshold: Float): List<String> =
-        scoresByLabel.entries
-            .filter { it.value >= threshold }
-            .sortedByDescending { it.value }
-            .map { it.key }
+        if (llmPrediction != null) {
+            listOfNotNull(llmPrediction.predictedLabel?.takeIf { llmPrediction.parseStatus.isValid && it.isNotBlank() })
+        } else {
+            scoresByLabel.entries
+                .filter { it.value >= threshold }
+                .sortedByDescending { it.value }
+                .map { it.key }
+        }
 }
 
 data class ErrorDrillDownState(
     val outcome: ConfusionOutcome = ConfusionOutcome.FALSE_POSITIVE,
     val selectedLabel: String? = null,
     val searchQuery: String = "",
+    val showInvalidOutputs: Boolean = false,
 )
 
 data class EditSessionsDialogState(
@@ -93,6 +113,7 @@ data class EvaluationDatasetDetailUiState(
     val selectedTab: EvaluationDetailTab = EvaluationDetailTab.LABEL,
     val allLabelableUnits: List<EvaluationLabelableUnit> = emptyList(),
     val filteredLabelableUnits: List<EvaluationLabelableUnit> = emptyList(),
+    val taggingLabels: List<String> = emptyList(),
     val labelFilter: LabelFilter = LabelFilter.ALL,
     val labelSearchQuery: String = "",
     val showPredictionsOnLabelTab: Boolean = false,
@@ -104,6 +125,13 @@ data class EvaluationDatasetDetailUiState(
     val editSessionsDialog: EditSessionsDialogState? = null,
     val editCandidateLabelsDialog: EditCandidateLabelsDialogState? = null,
     val isModelConfigured: Boolean = false,
+    val isLocalLlmConfigured: Boolean = false,
+    val localLlmModelName: String? = null,
+    val selectedBackend: ClassifierBackendType = ClassifierBackendType.ONNX,
+    val availablePrompts: List<ClassificationPrompt> = emptyList(),
+    val selectedPromptId: Long? = null,
+    val runs: List<EvaluationRun> = emptyList(),
+    val selectedRun: EvaluationRun? = null,
     val confidenceThreshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
     val summary: EvaluationSummaryMetrics? = null,
     val unitOutcomes: List<EvaluationUnitOutcome> = emptyList(),
@@ -111,12 +139,23 @@ data class EvaluationDatasetDetailUiState(
     val drillDownUnits: List<EvaluationUnitOutcome> = emptyList(),
     val drillDownFpCount: Int = 0,
     val drillDownFnCount: Int = 0,
+    val drillDownInvalidCount: Int = 0,
     val isExporting: Boolean = false,
     val exportMessage: String? = null,
     val exportError: String? = null,
     val actionError: String? = null,
 ) {
-    val hasScores: Boolean get() = (summary?.evaluatedUnitCount ?: 0) > 0
+    val hasScores: Boolean
+        get() = (summary?.evaluatedUnitCount ?: 0) > 0 || (summary?.totalInvalidCount ?: 0) > 0
+
+    val isSelectedRunDiscrete: Boolean
+        get() = selectedRun?.isLlm == true || summary?.isDiscrete == true
+
+    val canRunSelectedBackend: Boolean
+        get() = when (selectedBackend) {
+            ClassifierBackendType.ONNX -> isModelConfigured
+            ClassifierBackendType.LOCAL_LLM -> isLocalLlmConfigured && availablePrompts.isNotEmpty()
+        }
 }
 
 private data class EvaluationDetailControls(
@@ -124,6 +163,9 @@ private data class EvaluationDetailControls(
     val labelFilter: LabelFilter = LabelFilter.ALL,
     val labelSearchQuery: String = "",
     val showPredictionsOnLabelTab: Boolean = false,
+    val selectedBackend: ClassifierBackendType = ClassifierBackendType.ONNX,
+    val selectedPromptId: Long? = null,
+    val selectedRunId: Long? = null,
     val confidenceThreshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
     val drillDown: ErrorDrillDownState? = null,
     val editSessionsDialog: EditSessionsDialogState? = null,
@@ -134,6 +176,7 @@ private data class EvaluationDetailControls(
     val actionError: String? = null,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class EvaluationDatasetDetailViewModel(
     private val datasetId: Long,
     private val repository: EvaluationDatasetRepository,
@@ -142,35 +185,101 @@ class EvaluationDatasetDetailViewModel(
     private val workScheduler: EvaluationWorkScheduler,
     private val classifierManager: ClassifierManager,
     private val csvExporter: EvaluationCsvExporter,
+    private val localLlmManager: LocalLlmManager? = null,
+    private val promptRepository: ClassificationPromptRepository? = null,
 ) : ViewModel() {
 
     private val controls = MutableStateFlow(EvaluationDetailControls())
 
+    private val datasetFlow = repository.observeDataset(datasetId)
+    private val runsFlow = repository.observeRuns(datasetId)
+
+    private val selectedRunFlow: Flow<EvaluationRun?> = combine(
+        runsFlow,
+        controls.map { it.selectedRunId }.distinctUntilChanged(),
+    ) { runs, selectedRunId ->
+        runs.firstOrNull { it.id == selectedRunId } ?: runs.firstOrNull()
+    }.distinctUntilChanged()
+
+    private val activeRunPredictionsFlow: Flow<ActiveRunPredictions> = combine(
+        datasetFlow.map { it?.isSessionBacked }.distinctUntilChanged(),
+        selectedRunFlow,
+    ) { isSessionBacked, selectedRun ->
+        isSessionBacked to selectedRun
+    }.flatMapLatest { (isSessionBacked, selectedRun) ->
+        when {
+            isSessionBacked == null -> flowOf(ActiveRunPredictions())
+            selectedRun == null -> {
+                if (isSessionBacked) {
+                    repository.observeSessionDatasetScores(datasetId).map { scores ->
+                        ActiveRunPredictions(scores = scores)
+                    }
+                } else {
+                    repository.observeScores(datasetId).map { scores ->
+                        ActiveRunPredictions(scores = scores)
+                    }
+                }
+            }
+            selectedRun.isLlm -> {
+                if (isSessionBacked) {
+                    repository.observeSessionLlmPredictionsForRun(selectedRun.id).map { preds ->
+                        ActiveRunPredictions(llmPredictions = preds)
+                    }
+                } else {
+                    repository.observeLlmPredictionsForRun(selectedRun.id).map { preds ->
+                        ActiveRunPredictions(llmPredictions = preds)
+                    }
+                }
+            }
+            else -> {
+                if (isSessionBacked) {
+                    repository.observeSessionDatasetScoresForRun(selectedRun.id).map { scores ->
+                        ActiveRunPredictions(scores = scores)
+                    }
+                } else {
+                    repository.observeScoresForRun(selectedRun.id).map { scores ->
+                        ActiveRunPredictions(scores = scores)
+                    }
+                }
+            }
+        }
+    }
+
     private val csvAndMetaFlow = combine(
-        repository.observeDataset(datasetId),
+        datasetFlow,
         repository.observeUnits(datasetId),
-        repository.observeScores(datasetId),
         repository.observeDatasetSessionIds(datasetId),
         sessionRepository.observeSessions(),
-    ) { dataset, units, scores, linkedSessionIds, availableSessions ->
+        runsFlow,
+    ) { dataset, units, linkedSessionIds, availableSessions, runs ->
         DetailDataBundle(
             dataset = dataset,
             units = units,
-            scores = scores,
             linkedSessionIds = linkedSessionIds.toSet(),
             availableSessions = availableSessions,
+            runs = runs,
         )
     }
 
     private val sessionDataFlow = combine(
         repository.observeSessionContentUnits(datasetId),
         repository.observeSessionGroundTruth(datasetId),
-        repository.observeSessionDatasetScores(datasetId),
-    ) { contentUnits, groundTruth, sessionScores ->
+        activeRunPredictionsFlow,
+    ) { contentUnits, groundTruth, predictions ->
         SessionDataBundle(
             contentUnits = contentUnits,
             groundTruthByUnitId = groundTruth,
-            scores = sessionScores,
+            predictions = predictions,
+        )
+    }
+
+    private val llmConfigFlow: Flow<LlmConfigBundle> = combine(
+        localLlmManager?.modelStore?.snapshot ?: flowOf(LocalLlmStorageSnapshot(modelsDirectoryPath = "")),
+        promptRepository?.observePrompts() ?: flowOf(emptyList()),
+    ) { llmSnapshot, prompts ->
+        LlmConfigBundle(
+            llmSnapshot = llmSnapshot,
+            prompts = prompts,
         )
     }
 
@@ -178,15 +287,20 @@ class EvaluationDatasetDetailViewModel(
         csvAndMetaFlow,
         sessionDataFlow,
         classifierManager.modelStore.snapshot,
+        llmConfigFlow,
         controls,
-    ) { bundle, sessionData, storage, ui ->
+    ) { bundle, sessionData, storage, llmConfig, ui ->
         val dataset = bundle.dataset
+        val runs = bundle.runs
+        val selectedRun = runs.firstOrNull { it.id == ui.selectedRunId } ?: runs.firstOrNull()
         val candidateLabels = dataset?.candidateLabels.orEmpty()
+        val predictions = sessionData.predictions
+        val llmPredictionsByUnitId = predictions.llmPredictions.associateBy { it.unitId }
 
         val allLabelableUnits: List<EvaluationLabelableUnit> = when {
             dataset == null -> emptyList()
             dataset.isSessionBacked -> {
-                val scoresByUnitId = sessionData.scores.groupBy { it.unitId }
+                val scoresByUnitId = predictions.scores.groupBy { it.unitId }
                 sessionData.contentUnits.map { unit ->
                     val gt = sessionData.groundTruthByUnitId[unit.id]
                     val unitScores = scoresByUnitId[unit.id].orEmpty()
@@ -197,6 +311,7 @@ class EvaluationDatasetDetailViewModel(
                         isLabeled = gt != null,
                         groundTruthLabels = gt?.labels.orEmpty(),
                         scoresByLabel = unitScores,
+                        llmPrediction = llmPredictionsByUnitId[unit.id],
                         sessionId = unit.sessionId,
                         contentType = unit.contentType,
                         authorHandle = unit.authorHandle,
@@ -206,7 +321,7 @@ class EvaluationDatasetDetailViewModel(
                 }
             }
             else -> {
-                val scoresByUnitId = bundle.scores.groupBy { it.unitId }
+                val scoresByUnitId = predictions.scores.groupBy { it.unitId }
                 bundle.units.map { unit ->
                     val unitScores = scoresByUnitId[unit.id].orEmpty()
                         .associate { it.label to it.probability }
@@ -216,11 +331,18 @@ class EvaluationDatasetDetailViewModel(
                         isLabeled = unit.isLabeled,
                         groundTruthLabels = if (unit.isLabeled) unit.groundTruthLabels else emptyList(),
                         scoresByLabel = unitScores,
+                        llmPrediction = llmPredictionsByUnitId[unit.id],
                         rowIndex = unit.rowIndex,
                     )
                 }
             }
         }
+
+        val taggingLabels = buildTaggingLabels(
+            candidateLabels = candidateLabels,
+            runLabels = selectedRun?.effectiveLabels.orEmpty(),
+            units = allLabelableUnits,
+        )
 
         val labeledUnitCount = allLabelableUnits.count { it.isLabeled }
         val unlabeledUnitCount = allLabelableUnits.size - labeledUnitCount
@@ -240,25 +362,47 @@ class EvaluationDatasetDetailViewModel(
             matchesFilter && matchesQuery
         }
 
-        val evaluatedUnits = allLabelableUnits.mapIndexedNotNull { index, unit ->
-            if (!unit.isLabeled || !unit.isScored) return@mapIndexedNotNull null
-            ScoredGroundTruthUnit(
-                unitId = unit.id,
-                rowIndex = unit.rowIndex ?: index,
-                text = unit.text,
-                groundTruthLabels = unit.groundTruthLabels,
-                scoresByLabel = unit.scoresByLabel,
-            )
-        }
-
-        val computed = if (dataset != null) {
-            EvaluationMetricsCalculator.evaluateScoredUnits(
-                candidateLabels = candidateLabels,
-                units = evaluatedUnits,
-                threshold = ui.confidenceThreshold,
-            )
-        } else {
-            null
+        val computed = when {
+            dataset == null -> null
+            selectedRun != null && selectedRun.isLlm -> {
+                val discreteUnits = allLabelableUnits.mapIndexedNotNull { index, unit ->
+                    val pred = unit.llmPrediction
+                    if (!unit.isLabeled || pred == null) return@mapIndexedNotNull null
+                    DiscretePredictedGroundTruthUnit(
+                        unitId = unit.id,
+                        rowIndex = unit.rowIndex ?: index,
+                        text = unit.text,
+                        groundTruthLabels = unit.groundTruthLabels,
+                        predictedCode = pred.predictedCode,
+                        predictedLabel = pred.predictedLabel,
+                        rawOutput = pred.rawOutput,
+                        parseStatus = pred.parseStatus,
+                    )
+                }
+                EvaluationMetricsCalculator.evaluateDiscreteUnits(
+                    candidateLabels = selectedRun.effectiveLabels,
+                    units = discreteUnits,
+                    negativeClassLabel = selectedRun.negativeClassLabel,
+                )
+            }
+            else -> {
+                val evaluatedUnits = allLabelableUnits.mapIndexedNotNull { index, unit ->
+                    if (!unit.isLabeled || unit.scoresByLabel.isEmpty()) return@mapIndexedNotNull null
+                    ScoredGroundTruthUnit(
+                        unitId = unit.id,
+                        rowIndex = unit.rowIndex ?: index,
+                        text = unit.text,
+                        groundTruthLabels = unit.groundTruthLabels,
+                        scoresByLabel = unit.scoresByLabel,
+                    )
+                }
+                val runLabels = selectedRun?.candidateLabels?.takeIf { it.isNotEmpty() } ?: candidateLabels
+                EvaluationMetricsCalculator.evaluateScoredUnits(
+                    candidateLabels = runLabels,
+                    units = evaluatedUnits,
+                    threshold = ui.confidenceThreshold,
+                )
+            }
         }
 
         val effectiveDrillDown = ui.drillDown?.let { dd ->
@@ -270,17 +414,25 @@ class EvaluationDatasetDetailViewModel(
             } else {
                 null
             }
-            dd.copy(selectedLabel = validLabel)
+            val showInvalid = dd.showInvalidOutputs && (computed?.summary?.isDiscrete == true)
+            dd.copy(selectedLabel = validLabel, showInvalidOutputs = showInvalid)
         }
 
         val unitOutcomes = computed?.unitOutcomes.orEmpty()
         val drillDownUnits = if (effectiveDrillDown != null) {
-            EvaluationMetricsCalculator.filterDrillDown(
-                unitOutcomes = unitOutcomes,
-                outcome = effectiveDrillDown.outcome,
-                label = effectiveDrillDown.selectedLabel,
-                searchQuery = effectiveDrillDown.searchQuery,
-            )
+            if (effectiveDrillDown.showInvalidOutputs) {
+                EvaluationMetricsCalculator.filterInvalidDrillDown(
+                    unitOutcomes = unitOutcomes,
+                    searchQuery = effectiveDrillDown.searchQuery,
+                )
+            } else {
+                EvaluationMetricsCalculator.filterDrillDown(
+                    unitOutcomes = unitOutcomes,
+                    outcome = effectiveDrillDown.outcome,
+                    label = effectiveDrillDown.selectedLabel,
+                    searchQuery = effectiveDrillDown.searchQuery,
+                )
+            }
         } else {
             emptyList()
         }
@@ -307,11 +459,25 @@ class EvaluationDatasetDetailViewModel(
             0
         }
 
+        val drillDownInvalidCount = if (effectiveDrillDown != null) {
+            EvaluationMetricsCalculator.filterInvalidDrillDown(
+                unitOutcomes = unitOutcomes,
+                searchQuery = effectiveDrillDown.searchQuery,
+            ).size
+        } else {
+            computed?.summary?.totalInvalidCount ?: 0
+        }
+
+        val resolvedPromptId = ui.selectedPromptId
+            ?.takeIf { id -> llmConfig.prompts.any { it.id == id } }
+            ?: llmConfig.prompts.firstOrNull()?.id
+
         EvaluationDatasetDetailUiState(
             dataset = dataset,
             selectedTab = ui.selectedTab,
             allLabelableUnits = allLabelableUnits,
             filteredLabelableUnits = filteredLabelableUnits,
+            taggingLabels = taggingLabels,
             labelFilter = ui.labelFilter,
             labelSearchQuery = ui.labelSearchQuery,
             showPredictionsOnLabelTab = ui.showPredictionsOnLabelTab,
@@ -323,6 +489,13 @@ class EvaluationDatasetDetailViewModel(
             editSessionsDialog = ui.editSessionsDialog,
             editCandidateLabelsDialog = ui.editCandidateLabelsDialog,
             isModelConfigured = storage.isComplete,
+            isLocalLlmConfigured = llmConfig.llmSnapshot.isConfigured,
+            localLlmModelName = llmConfig.llmSnapshot.ggufModel?.name,
+            selectedBackend = ui.selectedBackend,
+            availablePrompts = llmConfig.prompts,
+            selectedPromptId = resolvedPromptId,
+            runs = runs,
+            selectedRun = selectedRun,
             confidenceThreshold = ui.confidenceThreshold,
             summary = computed?.summary,
             unitOutcomes = unitOutcomes,
@@ -330,6 +503,7 @@ class EvaluationDatasetDetailViewModel(
             drillDownUnits = drillDownUnits,
             drillDownFpCount = drillDownFpCount,
             drillDownFnCount = drillDownFnCount,
+            drillDownInvalidCount = drillDownInvalidCount,
             isExporting = ui.isExporting,
             exportMessage = ui.exportMessage,
             exportError = ui.exportError,
@@ -340,8 +514,42 @@ class EvaluationDatasetDetailViewModel(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = EvaluationDatasetDetailUiState(
             isModelConfigured = classifierManager.modelStore.snapshot.value.isComplete,
+            isLocalLlmConfigured = localLlmManager?.modelStore?.snapshot?.value?.isConfigured == true,
+            localLlmModelName = localLlmManager?.modelStore?.snapshot?.value?.ggufModel?.name,
         ),
     )
+
+    fun selectBackend(backend: ClassifierBackendType) {
+        controls.update { it.copy(selectedBackend = backend, actionError = null) }
+    }
+
+    fun selectPrompt(promptId: Long?) {
+        controls.update { it.copy(selectedPromptId = promptId, actionError = null) }
+    }
+
+    fun selectRun(runId: Long) {
+        controls.update { it.copy(selectedRunId = runId, actionError = null) }
+    }
+
+    fun deleteRun(runId: Long) {
+        viewModelScope.launch {
+            controls.update { it.copy(actionError = null) }
+            runCatching {
+                repository.deleteRun(runId)
+            }.onSuccess {
+                controls.update { state ->
+                    state.copy(
+                        selectedRunId = if (state.selectedRunId == runId) null else state.selectedRunId,
+                        exportMessage = "Deleted Evaluation Run.",
+                    )
+                }
+            }.onFailure { err ->
+                controls.update {
+                    it.copy(actionError = err.message ?: "Failed to delete Evaluation Run.")
+                }
+            }
+        }
+    }
 
     fun selectTab(tab: EvaluationDetailTab) {
         controls.update { it.copy(selectedTab = tab) }
@@ -597,6 +805,20 @@ class EvaluationDatasetDetailViewModel(
                     outcome = outcome,
                     selectedLabel = label,
                     searchQuery = "",
+                    showInvalidOutputs = false,
+                ),
+            )
+        }
+    }
+
+    fun openInvalidOutputsDrillDown() {
+        controls.update {
+            it.copy(
+                drillDown = ErrorDrillDownState(
+                    outcome = ConfusionOutcome.FALSE_POSITIVE,
+                    selectedLabel = null,
+                    searchQuery = "",
+                    showInvalidOutputs = true,
                 ),
             )
         }
@@ -609,7 +831,14 @@ class EvaluationDatasetDetailViewModel(
     fun updateDrillDownOutcome(outcome: ConfusionOutcome) {
         controls.update { state ->
             val current = state.drillDown ?: ErrorDrillDownState()
-            state.copy(drillDown = current.copy(outcome = outcome))
+            state.copy(drillDown = current.copy(outcome = outcome, showInvalidOutputs = false))
+        }
+    }
+
+    fun updateDrillDownShowInvalid(showInvalid: Boolean) {
+        controls.update { state ->
+            val current = state.drillDown ?: ErrorDrillDownState()
+            state.copy(drillDown = current.copy(showInvalidOutputs = showInvalid))
         }
     }
 
@@ -628,6 +857,14 @@ class EvaluationDatasetDetailViewModel(
     }
 
     fun runClassification() {
+        val current = controls.value
+        when (current.selectedBackend) {
+            ClassifierBackendType.ONNX -> runOnnxClassification()
+            ClassifierBackendType.LOCAL_LLM -> runLocalLlmClassification()
+        }
+    }
+
+    private fun runOnnxClassification() {
         if (!classifierManager.modelStore.snapshot.value.isComplete) {
             controls.update {
                 it.copy(
@@ -637,12 +874,50 @@ class EvaluationDatasetDetailViewModel(
             return
         }
         viewModelScope.launch {
-            controls.update { it.copy(actionError = null) }
+            controls.update { it.copy(selectedRunId = null, actionError = null) }
             runCatching {
                 workScheduler.enqueueClassification(datasetId)
             }.onFailure { err ->
                 controls.update {
                     it.copy(actionError = err.message ?: "Could not start classification job.")
+                }
+            }
+        }
+    }
+
+    private fun runLocalLlmClassification() {
+        val ggufModel = localLlmManager?.modelStore?.snapshot?.value?.ggufModel
+        if (ggufModel == null) {
+            controls.update {
+                it.copy(
+                    actionError = "Import a .gguf model in the Model → Local LLM tab first.",
+                )
+            }
+            return
+        }
+        val state = uiState.value
+        val prompt = state.availablePrompts.firstOrNull { it.id == state.selectedPromptId }
+            ?: state.availablePrompts.firstOrNull()
+        if (prompt == null) {
+            controls.update {
+                it.copy(
+                    actionError = "Create a Classification Prompt in the Model → Local LLM tab first.",
+                )
+            }
+            return
+        }
+        val modelName = localLlmManager.currentModelName ?: ggufModel.name
+        viewModelScope.launch {
+            controls.update { it.copy(selectedRunId = null, actionError = null) }
+            runCatching {
+                workScheduler.enqueueLlmClassification(
+                    datasetId = datasetId,
+                    promptId = prompt.id,
+                    modelName = modelName,
+                )
+            }.onFailure { err ->
+                controls.update {
+                    it.copy(actionError = err.message ?: "Could not start Local LLM classification job.")
                 }
             }
         }
@@ -664,11 +939,16 @@ class EvaluationDatasetDetailViewModel(
     fun exportPredictionsToUri(context: Context, uri: Uri) {
         val appContext = context.applicationContext
         val threshold = controls.value.confidenceThreshold
+        val selectedRunId = uiState.value.selectedRun?.id
         viewModelScope.launch {
             controls.update { it.copy(isExporting = true, exportMessage = null, exportError = null) }
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    val csv = csvExporter.exportPredictionsCsv(datasetId, threshold)
+                    val csv = if (selectedRunId != null) {
+                        csvExporter.exportRunPredictionsCsv(datasetId, selectedRunId, threshold)
+                    } else {
+                        csvExporter.exportPredictionsCsv(datasetId, threshold)
+                    }
                     SessionCsvSharer.writeToUri(appContext, uri, csv)
                 }
             }
@@ -693,12 +973,17 @@ class EvaluationDatasetDetailViewModel(
 
     fun sharePredictionsCsv(context: Context) {
         val threshold = controls.value.confidenceThreshold
+        val selectedRunId = uiState.value.selectedRun?.id
         viewModelScope.launch {
             controls.update { it.copy(isExporting = true, exportMessage = null, exportError = null) }
             val result = runCatching {
                 val fileName = EvaluationCsvExporter.defaultPredictionsFileName(datasetId)
                 val csv = withContext(Dispatchers.IO) {
-                    csvExporter.exportPredictionsCsv(datasetId, threshold)
+                    if (selectedRunId != null) {
+                        csvExporter.exportRunPredictionsCsv(datasetId, selectedRunId, threshold)
+                    } else {
+                        csvExporter.exportPredictionsCsv(datasetId, threshold)
+                    }
                 }
                 SessionCsvSharer.shareCsv(context, fileName, csv)
             }
@@ -719,11 +1004,16 @@ class EvaluationDatasetDetailViewModel(
     fun exportSummaryMetricsToUri(context: Context, uri: Uri) {
         val appContext = context.applicationContext
         val threshold = controls.value.confidenceThreshold
+        val selectedRunId = uiState.value.selectedRun?.id
         viewModelScope.launch {
             controls.update { it.copy(isExporting = true, exportMessage = null, exportError = null) }
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    val csv = csvExporter.exportSummaryMetricsCsv(datasetId, threshold)
+                    val csv = if (selectedRunId != null) {
+                        csvExporter.exportRunSummaryMetricsCsv(datasetId, selectedRunId, threshold)
+                    } else {
+                        csvExporter.exportSummaryMetricsCsv(datasetId, threshold)
+                    }
                     SessionCsvSharer.writeToUri(appContext, uri, csv)
                 }
             }
@@ -748,12 +1038,17 @@ class EvaluationDatasetDetailViewModel(
 
     fun shareSummaryMetricsCsv(context: Context) {
         val threshold = controls.value.confidenceThreshold
+        val selectedRunId = uiState.value.selectedRun?.id
         viewModelScope.launch {
             controls.update { it.copy(isExporting = true, exportMessage = null, exportError = null) }
             val result = runCatching {
                 val fileName = EvaluationCsvExporter.defaultSummaryMetricsFileName(datasetId)
                 val csv = withContext(Dispatchers.IO) {
-                    csvExporter.exportSummaryMetricsCsv(datasetId, threshold)
+                    if (selectedRunId != null) {
+                        csvExporter.exportRunSummaryMetricsCsv(datasetId, selectedRunId, threshold)
+                    } else {
+                        csvExporter.exportSummaryMetricsCsv(datasetId, threshold)
+                    }
                 }
                 SessionCsvSharer.shareCsv(context, fileName, csv)
             }
@@ -775,18 +1070,47 @@ class EvaluationDatasetDetailViewModel(
         controls.update { it.copy(exportMessage = null, exportError = null, actionError = null) }
     }
 
+    private fun buildTaggingLabels(
+        candidateLabels: List<String>,
+        runLabels: List<String>,
+        units: List<EvaluationLabelableUnit>,
+    ): List<String> {
+        val seen = LinkedHashMap<String, String>()
+        (candidateLabels + runLabels + units.flatMap { it.groundTruthLabels }).forEach { raw ->
+            val trimmed = raw.trim()
+            if (trimmed.isNotEmpty()) {
+                seen.putIfAbsent(trimmed.lowercase(), trimmed)
+            }
+        }
+        return if (seen.isEmpty()) {
+            SessionClassificationDefaults.DEFAULT_CANDIDATE_LABELS
+        } else {
+            seen.values.toList()
+        }
+    }
+
+    private data class ActiveRunPredictions(
+        val scores: List<EvaluationScore> = emptyList(),
+        val llmPredictions: List<EvaluationLlmPrediction> = emptyList(),
+    )
+
+    private data class LlmConfigBundle(
+        val llmSnapshot: LocalLlmStorageSnapshot,
+        val prompts: List<ClassificationPrompt>,
+    )
+
     private data class DetailDataBundle(
         val dataset: EvaluationDataset?,
         val units: List<EvaluationUnit>,
-        val scores: List<EvaluationScore>,
         val linkedSessionIds: Set<Long>,
         val availableSessions: List<Session>,
+        val runs: List<EvaluationRun>,
     )
 
     private data class SessionDataBundle(
         val contentUnits: List<ContentUnit>,
         val groundTruthByUnitId: Map<Long, ContentUnitGroundTruth>,
-        val scores: List<EvaluationScore>,
+        val predictions: ActiveRunPredictions,
     )
 
     class Factory(
@@ -797,6 +1121,8 @@ class EvaluationDatasetDetailViewModel(
         private val workScheduler: EvaluationWorkScheduler,
         private val classifierManager: ClassifierManager,
         private val csvExporter: EvaluationCsvExporter,
+        private val localLlmManager: LocalLlmManager? = null,
+        private val promptRepository: ClassificationPromptRepository? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -811,6 +1137,8 @@ class EvaluationDatasetDetailViewModel(
                 workScheduler = workScheduler,
                 classifierManager = classifierManager,
                 csvExporter = csvExporter,
+                localLlmManager = localLlmManager,
+                promptRepository = promptRepository,
             ) as T
         }
     }

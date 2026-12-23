@@ -5,16 +5,24 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.LabelScore
+import com.screen.classifier.classifier.LocalLlmManager
+import com.screen.classifier.classifier.LocalLlmModelStore
 import com.screen.classifier.classifier.LocalModelStore
 import com.screen.classifier.classifier.ZeroShotClassificationResult
+import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.data.GroundTruthRepository
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.data.local.AppDatabase
+import com.screen.classifier.domain.ClassificationPromptClass
+import com.screen.classifier.domain.ClassificationPromptDraft
+import com.screen.classifier.domain.ClassifierBackendType
 import com.screen.classifier.domain.Clock
 import com.screen.classifier.domain.ConfusionOutcome
 import com.screen.classifier.domain.ContentType
+import com.screen.classifier.domain.EvaluationClassificationStatus
+import com.screen.classifier.domain.LlmParseStatus
 import com.screen.classifier.domain.ParsedContentUnit
 import com.screen.classifier.evaluation.EvaluationClassificationRunner
 import com.screen.classifier.evaluation.EvaluationRunOutcome
@@ -51,8 +59,11 @@ class EvaluationDatasetDetailViewModelTest {
     private lateinit var groundTruthRepository: GroundTruthRepository
     private lateinit var evaluationDatasetRepository: EvaluationDatasetRepository
     private lateinit var evaluationCsvExporter: EvaluationCsvExporter
+    private lateinit var promptRepository: ClassificationPromptRepository
     private lateinit var modelDir: File
+    private lateinit var llmModelDir: File
     private lateinit var classifierManager: ClassifierManager
+    private lateinit var localLlmManager: LocalLlmManager
     private lateinit var fakeClock: FakeClock
     private lateinit var fakeScheduler: FakeEvaluationWorkScheduler
 
@@ -76,10 +87,18 @@ class EvaluationDatasetDetailViewModelTest {
             clock = fakeClock,
         )
         evaluationCsvExporter = EvaluationCsvExporter(evaluationDatasetRepository)
+        promptRepository = ClassificationPromptRepository(
+            dao = database.classificationPromptDao(),
+            clock = fakeClock,
+        )
         modelDir = File(context.cacheDir, "eval_detail_vm_test_${System.nanoTime()}").apply {
             mkdirs()
         }
+        llmModelDir = File(context.cacheDir, "eval_detail_llm_test_${System.nanoTime()}").apply {
+            mkdirs()
+        }
         classifierManager = ClassifierManager(LocalModelStore(modelDir))
+        localLlmManager = LocalLlmManager(LocalLlmModelStore(llmModelDir))
         fakeScheduler = FakeEvaluationWorkScheduler()
     }
 
@@ -87,6 +106,7 @@ class EvaluationDatasetDetailViewModelTest {
     fun tearDown() {
         database.close()
         modelDir.deleteRecursively()
+        llmModelDir.deleteRecursively()
         Dispatchers.resetMain()
     }
 
@@ -431,6 +451,378 @@ class EvaluationDatasetDetailViewModelTest {
         }
     }
 
+    @Test
+    fun launchesOnnxVsLocalLlmRunsAndSwitchesOrDeletesEvaluationRuns() = runBlocking {
+        withTimeout(10_000L) {
+            val datasetId = evaluationDatasetRepository.importDataset(
+                name = "Political Benchmark",
+                sourceFileName = "bench.csv",
+                parsed = ParsedEvaluationDataset(
+                    units = listOf(
+                        ParsedEvaluationUnit(0, "Parliament passes tax bill", listOf("politics")),
+                        ParsedEvaluationUnit(1, "Sunny beach vacation", emptyList()),
+                    ),
+                    candidateLabels = listOf("politics"),
+                ),
+            )
+            val units = evaluationDatasetRepository.getUnits(datasetId)
+
+            val createdPrompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Politics Binary",
+                    instructions = "Classify whether the post is political.",
+                    classes = listOf(
+                        ClassificationPromptClass("politics", "1"),
+                        ClassificationPromptClass("non-political", "2"),
+                    ),
+                    negativeClassLabel = "non-political",
+                ),
+            )
+            val promptId = createdPrompt.id
+
+            // Configure both ONNX and GGUF models on disk
+            File(modelDir, "model.onnx").writeBytes(byteArrayOf(1, 2, 3))
+            File(modelDir, "spm.model").writeBytes(byteArrayOf(4, 5, 6))
+            classifierManager.refreshStorage()
+
+            val vm = createDetailViewModel(datasetId)
+            val initial = vm.uiState.first { it.dataset != null && it.availablePrompts.size == 1 }
+            assertEquals(ClassifierBackendType.ONNX, initial.selectedBackend)
+            assertTrue(initial.isModelConfigured)
+            assertFalse(initial.isLocalLlmConfigured)
+
+            // Launch ONNX run
+            vm.runClassification()
+            fakeScheduler.enqueuedIdsFlow.first { it.isNotEmpty() }
+            assertEquals(listOf(datasetId), fakeScheduler.enqueuedIds)
+            assertEquals(null, vm.uiState.value.actionError)
+
+            // Switch to Local LLM before GGUF model is configured -> shows error and does not enqueue
+            vm.selectBackend(ClassifierBackendType.LOCAL_LLM)
+            vm.uiState.first { it.selectedBackend == ClassifierBackendType.LOCAL_LLM }
+            vm.runClassification()
+            val missingGgufState = vm.uiState.first { it.actionError != null }
+            assertTrue(missingGgufState.actionError!!.contains(".gguf", ignoreCase = true))
+            assertTrue(fakeScheduler.enqueuedLlmCalls.isEmpty())
+
+            // Configure GGUF model -> launch Local LLM run with selected prompt
+            File(llmModelDir, "qwen3-1.7b-q4.gguf").writeBytes(byteArrayOf(7, 8, 9))
+            localLlmManager.refreshStorage()
+            vm.uiState.first { it.isLocalLlmConfigured }
+            vm.selectPrompt(promptId)
+            vm.runClassification()
+            fakeScheduler.enqueuedLlmCallsFlow.first { it.isNotEmpty() }
+            assertEquals(1, fakeScheduler.enqueuedLlmCalls.size)
+            assertEquals(datasetId, fakeScheduler.enqueuedLlmCalls[0].datasetId)
+            assertEquals(promptId, fakeScheduler.enqueuedLlmCalls[0].promptId)
+            assertEquals("qwen3-1.7b-q4.gguf", fakeScheduler.enqueuedLlmCalls[0].modelName)
+
+            // Record an ONNX Evaluation Run followed by a Local LLM Evaluation Run
+            val onnxRunId = evaluationDatasetRepository.createOnnxRun(
+                datasetId = datasetId,
+                modelName = "mdeberta-v3",
+                candidateLabels = listOf("politics"),
+                hypothesisTemplate = "This text is about {}.",
+                totalUnits = units.size,
+                status = EvaluationClassificationStatus.COMPLETED,
+                createdAtMillis = 1_700_000_010_000L,
+            )
+            evaluationDatasetRepository.recordRunUnitScores(
+                runId = onnxRunId,
+                datasetId = datasetId,
+                unitId = units[0].id,
+                scores = listOf(LabelScore("politics", 0.90f)),
+                processedUnits = 1,
+            )
+            evaluationDatasetRepository.recordRunUnitScores(
+                runId = onnxRunId,
+                datasetId = datasetId,
+                unitId = units[1].id,
+                scores = listOf(LabelScore("politics", 0.10f)),
+                processedUnits = 2,
+            )
+            evaluationDatasetRepository.markRunCompleted(onnxRunId, datasetId, units.size)
+
+            val prompt = promptRepository.getPrompt(promptId)!!
+            val llmRunId = evaluationDatasetRepository.createLlmRun(
+                datasetId = datasetId,
+                modelName = "qwen3-1.7b-q4.gguf",
+                prompt = prompt,
+                totalUnits = units.size,
+                status = EvaluationClassificationStatus.COMPLETED,
+                createdAtMillis = 1_700_000_020_000L,
+            )
+            evaluationDatasetRepository.recordRunLlmPrediction(
+                runId = llmRunId,
+                datasetId = datasetId,
+                unitId = units[0].id,
+                predictedCode = "1",
+                predictedLabel = "politics",
+                rawOutput = "1",
+                parseStatus = LlmParseStatus.VALID,
+                processedUnits = 1,
+            )
+            evaluationDatasetRepository.recordRunLlmPrediction(
+                runId = llmRunId,
+                datasetId = datasetId,
+                unitId = units[1].id,
+                predictedCode = "2",
+                predictedLabel = "non-political",
+                rawOutput = "2",
+                parseStatus = LlmParseStatus.VALID,
+                processedUnits = 2,
+            )
+            evaluationDatasetRepository.markRunCompleted(llmRunId, datasetId, units.size)
+
+            // Defaults to latest run (LLM)
+            val withRuns = vm.uiState.first { it.runs.size == 2 && it.selectedRun?.id == llmRunId }
+            assertTrue(withRuns.selectedRun!!.isLlm)
+            assertTrue(withRuns.summary!!.isDiscrete)
+
+            // Switch to ONNX run -> metrics switch to continuous probability mode
+            vm.selectRun(onnxRunId)
+            val onOnnx = vm.uiState.first { it.selectedRun?.id == onnxRunId && it.summary?.isDiscrete == false }
+            assertTrue(onOnnx.selectedRun!!.isOnnx)
+            assertFalse(onOnnx.summary!!.isDiscrete)
+
+            // Delete ONNX run -> falls back to remaining LLM run
+            vm.deleteRun(onnxRunId)
+            val afterDelete = vm.uiState.first { it.runs.size == 1 && it.selectedRun?.id == llmRunId }
+            assertEquals(llmRunId, afterDelete.selectedRun!!.id)
+        }
+    }
+
+    @Test
+    fun llmRunDiscreteMetricsBypassThresholdAlignNegativeBaselineAndFilterInvalidRawOutputs() = runBlocking {
+        withTimeout(10_000L) {
+            val session = sessionRepository.startSession(1_700_000_000_000L)
+            contentUnitRepository.recordContentUnits(
+                sessionId = session.id,
+                units = listOf(
+                    ParsedContentUnit(ContentType.FEED_POST, "Senate passes healthcare reform", "news", false),
+                    ParsedContentUnit(ContentType.REEL, "Homemade pasta recipe", "chef", false),
+                    ParsedContentUnit(ContentType.COMMENT, "Central bank raises rates", "econ", false),
+                    ParsedContentUnit(ContentType.FEED_POST, "Mystery broken post", "anon", false),
+                ),
+                capturedAtMillis = 1_700_000_010_000L,
+            )
+            val units = contentUnitRepository.getContentUnitsForSession(session.id)
+
+            val datasetId = evaluationDatasetRepository.createSessionDataset(
+                name = "Multi-Class LLM Eval",
+                sessionIds = listOf(session.id),
+                candidateLabels = listOf("politics"),
+            )
+
+            // Label units: u0=politics, u1=explicit negative (None / Negative), u2=economy, u3=politics
+            groundTruthRepository.setLabels(session.id, units[0].id, listOf("politics"))
+            groundTruthRepository.setLabels(session.id, units[1].id, emptyList())
+            groundTruthRepository.setLabels(session.id, units[2].id, listOf("economy"))
+            groundTruthRepository.setLabels(session.id, units[3].id, listOf("politics"))
+
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Topic 3-Class",
+                    instructions = "Classify topic.",
+                    classes = listOf(
+                        ClassificationPromptClass("politics", "1"),
+                        ClassificationPromptClass("economy", "2"),
+                        ClassificationPromptClass("other", "3"),
+                    ),
+                    negativeClassLabel = "other",
+                ),
+            )
+
+            val llmRunId = evaluationDatasetRepository.createLlmRun(
+                datasetId = datasetId,
+                modelName = "qwen3-1.7b-q4.gguf",
+                prompt = prompt,
+                totalUnits = units.size,
+                status = EvaluationClassificationStatus.COMPLETED,
+                createdAtMillis = 1_700_000_050_000L,
+            )
+            // u0: TP politics (code 1)
+            evaluationDatasetRepository.recordRunSessionLlmPrediction(
+                runId = llmRunId,
+                datasetId = datasetId,
+                contentUnitId = units[0].id,
+                predictedCode = "1",
+                predictedLabel = "politics",
+                rawOutput = "1",
+                parseStatus = LlmParseStatus.VALID,
+                processedUnits = 1,
+            )
+            // u1: explicit negative aligned to "other" -> TP other, TN politics
+            evaluationDatasetRepository.recordRunSessionLlmPrediction(
+                runId = llmRunId,
+                datasetId = datasetId,
+                contentUnitId = units[1].id,
+                predictedCode = "3",
+                predictedLabel = "other",
+                rawOutput = "3",
+                parseStatus = LlmParseStatus.VALID,
+                processedUnits = 2,
+            )
+            // u2: ground truth economy, predicted politics -> FP politics, FN economy
+            evaluationDatasetRepository.recordRunSessionLlmPrediction(
+                runId = llmRunId,
+                datasetId = datasetId,
+                contentUnitId = units[2].id,
+                predictedCode = "1",
+                predictedLabel = "politics",
+                rawOutput = "1",
+                parseStatus = LlmParseStatus.VALID,
+                processedUnits = 3,
+            )
+            // u3: INVALID_OUTPUT with raw LLM text
+            evaluationDatasetRepository.recordRunSessionLlmPrediction(
+                runId = llmRunId,
+                datasetId = datasetId,
+                contentUnitId = units[3].id,
+                predictedCode = null,
+                predictedLabel = null,
+                rawOutput = "I think it might be political?",
+                parseStatus = LlmParseStatus.INVALID_OUTPUT,
+                processedUnits = 4,
+            )
+            evaluationDatasetRepository.markRunCompleted(llmRunId, datasetId, units.size)
+
+            val vm = createDetailViewModel(datasetId)
+            val state = vm.uiState.first {
+                it.selectedRun?.id == llmRunId && it.summary?.evaluatedUnitCount == 3
+            }
+
+            assertTrue(state.isSelectedRunDiscrete)
+            val summary = state.summary!!
+            assertTrue(summary.isDiscrete)
+            assertEquals(1, summary.invalidOutputCount)
+            assertEquals(1, summary.totalInvalidCount)
+            // taggingLabels merges dataset candidate labels + prompt classes + ground truth labels
+            assertTrue(state.taggingLabels.containsAll(listOf("politics", "economy", "other")))
+
+            val politicsMetric = summary.perLabel.first { it.label == "politics" }
+            val otherMetric = summary.perLabel.first { it.label == "other" }
+            // politics: u0=TP, u1=TN, u2=FP (u3 excluded as invalid)
+            assertEquals(1, politicsMetric.tp)
+            assertEquals(1, politicsMetric.fp)
+            assertEquals(1, politicsMetric.tn)
+            assertEquals(0, politicsMetric.fn)
+            // other (negative baseline): u1=TP (aligned from explicit negative!)
+            assertEquals(1, otherMetric.tp)
+            assertEquals(0, otherMetric.fp)
+
+            // Changing threshold slider does NOT alter discrete LLM metrics
+            vm.updateConfidenceThreshold(0.95f)
+            val afterThresholdChange = vm.uiState.first { it.confidenceThreshold == 0.95f }
+            assertEquals(politicsMetric, afterThresholdChange.summary!!.perLabel.first { it.label == "politics" })
+
+            // Open FP drill-down for politics -> u2 with predictedCode="1", rawOutput="1", parseStatus=VALID
+            vm.openErrorDrillDown(ConfusionOutcome.FALSE_POSITIVE, "politics")
+            val fpDrill = vm.uiState.first { it.drillDown?.showInvalidOutputs == false }
+            assertEquals(1, fpDrill.drillDownUnits.size)
+            assertEquals(units[2].id, fpDrill.drillDownUnits.single().unitId)
+            assertEquals("1", fpDrill.drillDownUnits.single().predictedCode)
+            assertEquals("1", fpDrill.drillDownUnits.single().rawOutput)
+            assertEquals(LlmParseStatus.VALID, fpDrill.drillDownUnits.single().parseStatus)
+            assertEquals(1, fpDrill.drillDownInvalidCount)
+
+            // Switch to Invalid Outputs bucket -> shows strictly u3 with raw LLM output
+            vm.openInvalidOutputsDrillDown()
+            val invalidDrill = vm.uiState.first { it.drillDown?.showInvalidOutputs == true }
+            assertEquals(1, invalidDrill.drillDownUnits.size)
+            assertEquals(units[3].id, invalidDrill.drillDownUnits.single().unitId)
+            assertEquals("I think it might be political?", invalidDrill.drillDownUnits.single().rawOutput)
+            assertEquals(LlmParseStatus.INVALID_OUTPUT, invalidDrill.drillDownUnits.single().parseStatus)
+
+            // Search inside invalid drill-down matches raw LLM output
+            vm.updateDrillDownSearchQuery("might be political")
+            val searchedInvalid = vm.uiState.first { it.drillDown?.searchQuery == "might be political" }
+            assertEquals(1, searchedInvalid.drillDownUnits.size)
+        }
+    }
+
+    @Test
+    fun launchingNewEvaluationRunClearsPinnedSelectedRunIdForBothBackends() = runBlocking {
+        withTimeout(10_000L) {
+            val datasetId = evaluationDatasetRepository.importDataset(
+                name = "Run Pin Reset Benchmark",
+                sourceFileName = "pin_reset.csv",
+                parsed = ParsedEvaluationDataset(
+                    units = listOf(
+                        ParsedEvaluationUnit(0, "Parliament votes on budget", listOf("politics")),
+                    ),
+                    candidateLabels = listOf("politics"),
+                ),
+            )
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Politics Binary",
+                    instructions = "Classify political content.",
+                    classes = listOf(
+                        ClassificationPromptClass("politics", "1"),
+                        ClassificationPromptClass("non-political", "2"),
+                    ),
+                    negativeClassLabel = "non-political",
+                ),
+            )
+
+            File(modelDir, "model.onnx").writeBytes(byteArrayOf(1, 2, 3))
+            File(modelDir, "spm.model").writeBytes(byteArrayOf(4, 5, 6))
+            classifierManager.refreshStorage()
+            File(llmModelDir, "qwen3-1.7b-q4.gguf").writeBytes(byteArrayOf(7, 8, 9))
+            localLlmManager.refreshStorage()
+
+            val olderRunId = evaluationDatasetRepository.createOnnxRun(
+                datasetId = datasetId,
+                modelName = "mdeberta-v3",
+                candidateLabels = listOf("politics"),
+                hypothesisTemplate = "This text is about {}.",
+                totalUnits = 1,
+                status = EvaluationClassificationStatus.COMPLETED,
+                createdAtMillis = 1_700_000_010_000L,
+            )
+            val newerRunId = evaluationDatasetRepository.createLlmRun(
+                datasetId = datasetId,
+                modelName = "qwen3-1.7b-q4.gguf",
+                prompt = prompt,
+                totalUnits = 1,
+                status = EvaluationClassificationStatus.COMPLETED,
+                createdAtMillis = 1_700_000_020_000L,
+            )
+
+            val vm = createDetailViewModel(datasetId)
+            vm.uiState.first {
+                it.runs.size == 2 &&
+                    it.selectedRun?.id == newerRunId &&
+                    it.isModelConfigured &&
+                    it.isLocalLlmConfigured &&
+                    it.availablePrompts.size == 1
+            }
+
+            // Pin older run, then launch ONNX run -> selectedRunId resets to null so latest run is active
+            vm.selectRun(olderRunId)
+            assertEquals(olderRunId, vm.uiState.first { it.selectedRun?.id == olderRunId }.selectedRun?.id)
+
+            vm.selectBackend(ClassifierBackendType.ONNX)
+            vm.runClassification()
+            fakeScheduler.enqueuedIdsFlow.first { it.size == 1 }
+            val afterOnnxLaunch = vm.uiState.first { it.selectedRun?.id == newerRunId }
+            assertEquals(newerRunId, afterOnnxLaunch.selectedRun?.id)
+
+            // Pin older run again, then launch Local LLM run -> selectedRunId resets to null again
+            vm.selectRun(olderRunId)
+            assertEquals(olderRunId, vm.uiState.first { it.selectedRun?.id == olderRunId }.selectedRun?.id)
+
+            vm.selectBackend(ClassifierBackendType.LOCAL_LLM)
+            vm.selectPrompt(prompt.id)
+            vm.uiState.first { it.selectedBackend == ClassifierBackendType.LOCAL_LLM }
+            vm.runClassification()
+            fakeScheduler.enqueuedLlmCallsFlow.first { it.size == 1 }
+            val afterLlmLaunch = vm.uiState.first { it.selectedRun?.id == newerRunId }
+            assertEquals(newerRunId, afterLlmLaunch.selectedRun?.id)
+        }
+    }
+
     private fun createDetailViewModel(datasetId: Long): EvaluationDatasetDetailViewModel =
         EvaluationDatasetDetailViewModel(
             datasetId = datasetId,
@@ -440,14 +832,33 @@ class EvaluationDatasetDetailViewModelTest {
             workScheduler = fakeScheduler,
             classifierManager = classifierManager,
             csvExporter = evaluationCsvExporter,
+            localLlmManager = localLlmManager,
+            promptRepository = promptRepository,
         )
 
+    private data class EnqueuedLlmCall(
+        val datasetId: Long,
+        val promptId: Long,
+        val modelName: String?,
+    )
+
     private class FakeEvaluationWorkScheduler : EvaluationWorkScheduler {
-        val enqueuedIds = mutableListOf<Long>()
+        val enqueuedIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<List<Long>>(emptyList())
+        val enqueuedLlmCallsFlow = kotlinx.coroutines.flow.MutableStateFlow<List<EnqueuedLlmCall>>(emptyList())
+        val enqueuedIds: List<Long> get() = enqueuedIdsFlow.value
+        val enqueuedLlmCalls: List<EnqueuedLlmCall> get() = enqueuedLlmCallsFlow.value
         val cancelledIds = mutableListOf<Long>()
 
         override suspend fun enqueueClassification(datasetId: Long, hypothesisTemplate: String?) {
-            enqueuedIds.add(datasetId)
+            enqueuedIdsFlow.value = enqueuedIdsFlow.value + datasetId
+        }
+
+        override suspend fun enqueueLlmClassification(
+            datasetId: Long,
+            promptId: Long,
+            modelName: String?,
+        ) {
+            enqueuedLlmCallsFlow.value = enqueuedLlmCallsFlow.value + EnqueuedLlmCall(datasetId, promptId, modelName)
         }
 
         override suspend fun cancelClassification(datasetId: Long) {

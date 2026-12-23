@@ -1,12 +1,19 @@
 package com.screen.classifier.data
 
 import com.screen.classifier.classifier.LabelScore
+import com.screen.classifier.data.local.ContentUnitLlmPredictionEntity
 import com.screen.classifier.data.local.ContentUnitScoreEntity
 import com.screen.classifier.data.local.LabelListCodec
+import com.screen.classifier.data.local.PromptClassListCodec
 import com.screen.classifier.data.local.SessionClassificationDao
 import com.screen.classifier.data.local.SessionClassificationRunEntity
+import com.screen.classifier.domain.ClassificationPrompt
+import com.screen.classifier.domain.ClassificationPromptClass
+import com.screen.classifier.domain.ClassifierBackendType
 import com.screen.classifier.domain.Clock
+import com.screen.classifier.domain.ContentUnitLlmPrediction
 import com.screen.classifier.domain.ContentUnitScore
+import com.screen.classifier.domain.LlmParseStatus
 import com.screen.classifier.domain.SessionClassificationRun
 import com.screen.classifier.domain.SessionClassificationStatus
 import com.screen.classifier.domain.SystemClock
@@ -34,6 +41,16 @@ class SessionClassificationRepository(
             }
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeLatestLlmPredictions(sessionId: Long): Flow<List<ContentUnitLlmPrediction>> =
+        dao.observeLatestRunForSession(sessionId).flatMapLatest { run ->
+            if (run == null) {
+                flowOf(emptyList())
+            } else {
+                dao.observeLlmPredictionsForRun(run.id).map { list -> list.map { it.toDomain() } }
+            }
+        }
+
     suspend fun getRun(runId: Long): SessionClassificationRun? =
         dao.getRunById(runId)?.toDomain()
 
@@ -43,15 +60,29 @@ class SessionClassificationRepository(
     suspend fun getScoresForRun(runId: Long): List<ContentUnitScore> =
         dao.getScoresForRun(runId).map { it.toDomain() }
 
+    suspend fun getLlmPredictionsForRun(runId: Long): List<ContentUnitLlmPrediction> =
+        dao.getLlmPredictionsForRun(runId).map { it.toDomain() }
+
     suspend fun getLatestScoresForSession(sessionId: Long): List<ContentUnitScore> {
         val latest = dao.getLatestRunForSession(sessionId) ?: return emptyList()
         return dao.getScoresForRun(latest.id).map { it.toDomain() }
+    }
+
+    suspend fun getLatestLlmPredictionsForSession(sessionId: Long): List<ContentUnitLlmPrediction> {
+        val latest = dao.getLatestRunForSession(sessionId) ?: return emptyList()
+        return dao.getLlmPredictionsForRun(latest.id).map { it.toDomain() }
     }
 
     suspend fun getLatestScoresForAllSessions(): List<ContentUnitScore> {
         val latestRuns = dao.getLatestRunPerSession()
         if (latestRuns.isEmpty()) return emptyList()
         return dao.getScoresForRuns(latestRuns.map { it.id }).map { it.toDomain() }
+    }
+
+    suspend fun getLatestLlmPredictionsForAllSessions(): List<ContentUnitLlmPrediction> {
+        val latestRuns = dao.getLatestRunPerSession()
+        if (latestRuns.isEmpty()) return emptyList()
+        return dao.getLlmPredictionsForRuns(latestRuns.map { it.id }).map { it.toDomain() }
     }
 
     suspend fun getLatestLabelsForSessions(sessionIds: Collection<Long>): List<String> {
@@ -90,6 +121,54 @@ class SessionClassificationRepository(
             createdAtMillis = clock.nowMillis(),
             completedAtMillis = null,
             lastError = null,
+            backendType = ClassifierBackendType.ONNX.name,
+        )
+        return dao.insertRun(entity)
+    }
+
+    suspend fun createQueuedLlmRun(
+        sessionId: Long,
+        modelName: String,
+        prompt: ClassificationPrompt,
+        totalUnits: Int,
+    ): Long = createQueuedLlmRun(
+        sessionId = sessionId,
+        modelName = modelName,
+        promptId = prompt.id.takeIf { it > 0L },
+        promptName = prompt.name,
+        promptInstructions = prompt.instructions,
+        promptClasses = prompt.classes,
+        negativeClassLabel = prompt.negativeClassLabel,
+        totalUnits = totalUnits,
+    )
+
+    suspend fun createQueuedLlmRun(
+        sessionId: Long,
+        modelName: String,
+        promptId: Long?,
+        promptName: String,
+        promptInstructions: String,
+        promptClasses: List<ClassificationPromptClass>,
+        negativeClassLabel: String?,
+        totalUnits: Int,
+    ): Long {
+        val entity = SessionClassificationRunEntity(
+            sessionId = sessionId,
+            modelName = modelName.trim().ifEmpty { DEFAULT_LLM_MODEL_NAME },
+            hypothesisTemplate = "",
+            labels = LabelListCodec.encode(promptClasses.map { it.label }),
+            status = SessionClassificationStatus.QUEUED.name,
+            processedUnits = 0,
+            totalUnits = totalUnits,
+            createdAtMillis = clock.nowMillis(),
+            completedAtMillis = null,
+            lastError = null,
+            backendType = ClassifierBackendType.LOCAL_LLM.name,
+            promptId = promptId,
+            promptName = promptName.trim(),
+            promptInstructions = promptInstructions.trim(),
+            promptClassesEncoded = PromptClassListCodec.encode(promptClasses),
+            negativeClassLabel = negativeClassLabel?.trim()?.takeIf { it.isNotEmpty() },
         )
         return dao.insertRun(entity)
     }
@@ -126,6 +205,35 @@ class SessionClassificationRepository(
         if (entities.isNotEmpty()) {
             dao.upsertScores(entities)
         }
+        dao.updateRunProcessedUnits(
+            runId = runId,
+            processedUnits = processedUnitsCount,
+        )
+    }
+
+    suspend fun recordUnitLlmPrediction(
+        runId: Long,
+        sessionId: Long,
+        contentUnitId: Long,
+        predictedCode: String?,
+        predictedLabel: String?,
+        rawOutput: String,
+        parseStatus: LlmParseStatus,
+        processedUnitsCount: Int,
+        scoredAtMillis: Long = clock.nowMillis(),
+    ) {
+        dao.upsertLlmPrediction(
+            ContentUnitLlmPredictionEntity(
+                runId = runId,
+                sessionId = sessionId,
+                contentUnitId = contentUnitId,
+                predictedCode = predictedCode,
+                predictedLabel = predictedLabel,
+                rawOutput = rawOutput,
+                parseStatus = parseStatus.name,
+                scoredAtMillis = scoredAtMillis,
+            ),
+        )
         dao.updateRunProcessedUnits(
             runId = runId,
             processedUnits = processedUnitsCount,
@@ -177,5 +285,9 @@ class SessionClassificationRepository(
             completedAtMillis = null,
             lastError = errorMessage,
         )
+    }
+
+    companion object {
+        const val DEFAULT_LLM_MODEL_NAME = "local-llm"
     }
 }

@@ -55,6 +55,7 @@ interface EvaluationDatasetDao {
             insertDatasetSessions(links)
         }
         deleteOrphanedContentUnitScoresForDataset(datasetId)
+        deleteOrphanedContentUnitLlmPredictionsForDataset(datasetId)
     }
 
     @Query(
@@ -247,10 +248,127 @@ interface EvaluationDatasetDao {
     )
     suspend fun getSessionGroundTruthForDataset(datasetId: Long): List<ContentUnitGroundTruthEntity>
 
+    // --- Evaluation Runs ---
+
+    @Insert
+    suspend fun insertRun(run: EvaluationRunEntity): Long
+
+    @Query(
+        """
+        SELECT * FROM evaluation_runs
+        WHERE dataset_id = :datasetId
+        ORDER BY created_at_millis DESC, id DESC
+        """,
+    )
+    fun observeRunsForDataset(datasetId: Long): Flow<List<EvaluationRunEntity>>
+
+    @Query(
+        """
+        SELECT * FROM evaluation_runs
+        WHERE dataset_id = :datasetId
+        ORDER BY created_at_millis DESC, id DESC
+        """,
+    )
+    suspend fun getRunsForDataset(datasetId: Long): List<EvaluationRunEntity>
+
+    @Query("SELECT * FROM evaluation_runs WHERE id = :runId LIMIT 1")
+    fun observeRunById(runId: Long): Flow<EvaluationRunEntity?>
+
+    @Query("SELECT * FROM evaluation_runs WHERE id = :runId LIMIT 1")
+    suspend fun getRunById(runId: Long): EvaluationRunEntity?
+
+    @Query(
+        """
+        SELECT * FROM evaluation_runs
+        WHERE dataset_id = :datasetId
+        ORDER BY created_at_millis DESC, id DESC
+        LIMIT 1
+        """,
+    )
+    suspend fun getLatestRunForDataset(datasetId: Long): EvaluationRunEntity?
+
+    @Query(
+        """
+        SELECT * FROM evaluation_runs
+        WHERE dataset_id = :datasetId
+        ORDER BY created_at_millis DESC, id DESC
+        LIMIT 1
+        """,
+    )
+    fun observeLatestRunForDataset(datasetId: Long): Flow<EvaluationRunEntity?>
+
+    @Query(
+        """
+        SELECT * FROM evaluation_runs
+        WHERE dataset_id = :datasetId AND backend_type = 'ONNX'
+        ORDER BY created_at_millis DESC, id DESC
+        LIMIT 1
+        """,
+    )
+    suspend fun getLatestOnnxRunForDataset(datasetId: Long): EvaluationRunEntity?
+
+    @Query(
+        """
+        UPDATE evaluation_runs
+        SET status = :status,
+            processed_units = :processedUnits,
+            completed_at_millis = :completedAtMillis,
+            last_error = :lastError
+        WHERE id = :runId
+        """,
+    )
+    suspend fun updateRunState(
+        runId: Long,
+        status: String,
+        processedUnits: Int,
+        completedAtMillis: Long?,
+        lastError: String?,
+    )
+
+    @Query(
+        """
+        UPDATE evaluation_runs
+        SET processed_units = :processedUnits
+        WHERE id = :runId
+        """,
+    )
+    suspend fun updateRunProcessedUnits(
+        runId: Long,
+        processedUnits: Int,
+    )
+
+    @Query("DELETE FROM evaluation_runs WHERE id = :runId")
+    suspend fun deleteRunById(runId: Long)
+
+    // --- ONNX Scores (run-scoped & latest-ONNX-run dataset compatibility) ---
+
     @Query(
         """
         SELECT * FROM evaluation_scores
-        WHERE dataset_id = :datasetId
+        WHERE run_id = :runId
+        ORDER BY unit_id ASC, label ASC
+        """,
+    )
+    suspend fun getScoresForRun(runId: Long): List<EvaluationScoreEntity>
+
+    @Query(
+        """
+        SELECT * FROM evaluation_scores
+        WHERE run_id = :runId
+        ORDER BY unit_id ASC, label ASC
+        """,
+    )
+    fun observeScoresForRun(runId: Long): Flow<List<EvaluationScoreEntity>>
+
+    @Query(
+        """
+        SELECT * FROM evaluation_scores
+        WHERE run_id = (
+            SELECT id FROM evaluation_runs
+            WHERE dataset_id = :datasetId AND backend_type = 'ONNX'
+            ORDER BY created_at_millis DESC, id DESC
+            LIMIT 1
+        )
         ORDER BY unit_id ASC, label ASC
         """,
     )
@@ -259,7 +377,12 @@ interface EvaluationDatasetDao {
     @Query(
         """
         SELECT * FROM evaluation_scores
-        WHERE dataset_id = :datasetId
+        WHERE run_id = (
+            SELECT id FROM evaluation_runs
+            WHERE dataset_id = :datasetId AND backend_type = 'ONNX'
+            ORDER BY created_at_millis DESC, id DESC
+            LIMIT 1
+        )
         ORDER BY unit_id ASC, label ASC
         """,
     )
@@ -274,7 +397,30 @@ interface EvaluationDatasetDao {
     @Query(
         """
         SELECT * FROM evaluation_content_unit_scores
-        WHERE dataset_id = :datasetId
+        WHERE run_id = :runId
+        ORDER BY content_unit_id ASC, label ASC
+        """,
+    )
+    suspend fun getContentUnitScoresForRun(runId: Long): List<EvaluationContentUnitScoreEntity>
+
+    @Query(
+        """
+        SELECT * FROM evaluation_content_unit_scores
+        WHERE run_id = :runId
+        ORDER BY content_unit_id ASC, label ASC
+        """,
+    )
+    fun observeContentUnitScoresForRun(runId: Long): Flow<List<EvaluationContentUnitScoreEntity>>
+
+    @Query(
+        """
+        SELECT * FROM evaluation_content_unit_scores
+        WHERE run_id = (
+            SELECT id FROM evaluation_runs
+            WHERE dataset_id = :datasetId AND backend_type = 'ONNX'
+            ORDER BY created_at_millis DESC, id DESC
+            LIMIT 1
+        )
         ORDER BY content_unit_id ASC, label ASC
         """,
     )
@@ -283,7 +429,12 @@ interface EvaluationDatasetDao {
     @Query(
         """
         SELECT * FROM evaluation_content_unit_scores
-        WHERE dataset_id = :datasetId
+        WHERE run_id = (
+            SELECT id FROM evaluation_runs
+            WHERE dataset_id = :datasetId AND backend_type = 'ONNX'
+            ORDER BY created_at_millis DESC, id DESC
+            LIMIT 1
+        )
         ORDER BY content_unit_id ASC, label ASC
         """,
     )
@@ -307,6 +458,69 @@ interface EvaluationDatasetDao {
         """,
     )
     suspend fun deleteOrphanedContentUnitScoresForDataset(datasetId: Long)
+
+    // --- Discrete LLM Predictions (run-scoped) ---
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLlmPrediction(prediction: EvaluationLlmPredictionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLlmPredictions(predictions: List<EvaluationLlmPredictionEntity>)
+
+    @Query(
+        """
+        SELECT * FROM evaluation_llm_predictions
+        WHERE run_id = :runId
+        ORDER BY unit_id ASC
+        """,
+    )
+    suspend fun getLlmPredictionsForRun(runId: Long): List<EvaluationLlmPredictionEntity>
+
+    @Query(
+        """
+        SELECT * FROM evaluation_llm_predictions
+        WHERE run_id = :runId
+        ORDER BY unit_id ASC
+        """,
+    )
+    fun observeLlmPredictionsForRun(runId: Long): Flow<List<EvaluationLlmPredictionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertContentUnitLlmPrediction(prediction: EvaluationContentUnitLlmPredictionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertContentUnitLlmPredictions(predictions: List<EvaluationContentUnitLlmPredictionEntity>)
+
+    @Query(
+        """
+        SELECT * FROM evaluation_content_unit_llm_predictions
+        WHERE run_id = :runId
+        ORDER BY content_unit_id ASC
+        """,
+    )
+    suspend fun getContentUnitLlmPredictionsForRun(runId: Long): List<EvaluationContentUnitLlmPredictionEntity>
+
+    @Query(
+        """
+        SELECT * FROM evaluation_content_unit_llm_predictions
+        WHERE run_id = :runId
+        ORDER BY content_unit_id ASC
+        """,
+    )
+    fun observeContentUnitLlmPredictionsForRun(runId: Long): Flow<List<EvaluationContentUnitLlmPredictionEntity>>
+
+    @Query(
+        """
+        DELETE FROM evaluation_content_unit_llm_predictions
+        WHERE dataset_id = :datasetId
+          AND content_unit_id NOT IN (
+              SELECT cu.id FROM content_units cu
+              INNER JOIN evaluation_dataset_sessions eds ON eds.session_id = cu.session_id
+              WHERE eds.dataset_id = :datasetId
+          )
+        """,
+    )
+    suspend fun deleteOrphanedContentUnitLlmPredictionsForDataset(datasetId: Long)
 
     @Query(
         """

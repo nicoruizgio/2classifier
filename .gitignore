@@ -13,7 +13,10 @@ captures/
 __pycache__/
 *.pyc
 exported_model/
+exported_llm/
 models/
 *.onnx
 *.onnx.data
+*.gguf
 spm.model
+app/src/main/cpp/llama.cpp/

@@ -1,8 +1,28 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) {
+        file.inputStream().use(::load)
+    }
+}
+val androidSdkDir: File? = (localProps.getProperty("sdk.dir") ?: System.getenv("ANDROID_HOME"))
+    ?.takeIf { it.isNotBlank() }
+    ?.let(::File)
+val hasLocalNdkAndCmake = androidSdkDir != null &&
+    File(androidSdkDir, "ndk").listFiles()?.any { it.isDirectory } == true &&
+    File(androidSdkDir, "cmake").listFiles()?.any { it.isDirectory } == true
+val llamaCppSourcePresent = file("src/main/cpp/llama.cpp/CMakeLists.txt").isFile
+val enableNativeLlm = providers.gradleProperty("enableNativeLlm")
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(llamaCppSourcePresent && hasLocalNdkAndCmake)
+    .get()
 
 android {
     namespace = "com.screen.classifier"
@@ -16,6 +36,30 @@ android {
         versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        if (enableNativeLlm) {
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
+            externalNativeBuild {
+                cmake {
+                    cppFlags += listOf("-std=c++17")
+                    arguments += listOf(
+                        "-DANDROID_STL=c++_shared",
+                        "-DLLAMA_CPP_DIR=${file("src/main/cpp/llama.cpp").absolutePath}",
+                    )
+                }
+            }
+        }
+    }
+
+    if (enableNativeLlm) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
+        }
     }
 
     buildTypes {

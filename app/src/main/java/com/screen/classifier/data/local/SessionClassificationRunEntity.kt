@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.screen.classifier.domain.ClassifierBackendType
 import com.screen.classifier.domain.SessionClassificationRun
 import com.screen.classifier.domain.SessionClassificationStatus
 
@@ -45,6 +46,18 @@ data class SessionClassificationRunEntity(
     val completedAtMillis: Long? = null,
     @ColumnInfo(name = "last_error")
     val lastError: String? = null,
+    @ColumnInfo(name = "backend_type", defaultValue = "'ONNX'")
+    val backendType: String = ClassifierBackendType.ONNX.name,
+    @ColumnInfo(name = "prompt_id")
+    val promptId: Long? = null,
+    @ColumnInfo(name = "prompt_name")
+    val promptName: String? = null,
+    @ColumnInfo(name = "prompt_instructions")
+    val promptInstructions: String? = null,
+    @ColumnInfo(name = "prompt_classes_encoded", defaultValue = "''")
+    val promptClassesEncoded: String = "",
+    @ColumnInfo(name = "negative_class_label")
+    val negativeClassLabel: String? = null,
 ) {
     fun toDomain(): SessionClassificationRun = SessionClassificationRun(
         id = id,
@@ -58,5 +71,11 @@ data class SessionClassificationRunEntity(
         createdAtMillis = createdAtMillis,
         completedAtMillis = completedAtMillis,
         lastError = lastError,
+        backendType = ClassifierBackendType.fromStorageValue(backendType),
+        promptId = promptId,
+        promptName = promptName,
+        promptInstructions = promptInstructions,
+        promptClasses = PromptClassListCodec.decode(promptClassesEncoded),
+        negativeClassLabel = negativeClassLabel,
     )
 }
