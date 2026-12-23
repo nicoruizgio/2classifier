@@ -14,6 +14,7 @@ import com.screen.classifier.classifier.LocalLlmStorageSnapshot
 import com.screen.classifier.classifier.LocalLlmUnitClassification
 import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.data.ClassificationPromptRepository
+import com.screen.classifier.domain.ClassProbability
 import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
@@ -71,6 +72,8 @@ sealed interface LocalLlmAdHocTestResult {
         val rawOutput: String,
         val truncated: Boolean,
         override val durationMs: Long,
+        /** Empty when the model gives no probabilities. */
+        val classProbabilities: List<ClassProbability> = emptyList(),
     ) : LocalLlmAdHocTestResult
 
     data class InvalidOutput(
@@ -98,6 +101,7 @@ private fun LocalLlmUnitClassification.toAdHocTestResult(
         rawOutput = rawOutput,
         truncated = wasTruncated,
         durationMs = durationMs,
+        classProbabilities = classProbabilities,
     )
     LlmParseStatus.INVALID_OUTPUT -> LocalLlmAdHocTestResult.InvalidOutput(
         promptName = promptName,

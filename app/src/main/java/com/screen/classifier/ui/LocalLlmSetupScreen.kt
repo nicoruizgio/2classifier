@@ -957,6 +957,7 @@ private fun AdHocTestResultCard(result: LocalLlmAdHocTestResult) {
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                     )
+                    ClassProbabilityList(result.classProbabilities, predictedCode = result.code)
                     Text(
                         text = "Raw LLM output: \"${result.rawOutput}\"",
                         style = MaterialTheme.typography.bodySmall,

@@ -18,6 +18,7 @@ import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.decided
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.local.AppDatabase
+import com.screen.classifier.domain.ClassProbability
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
 import kotlinx.coroutines.Dispatchers
@@ -305,6 +306,7 @@ class LocalLlmSetupViewModelTest {
             assertEquals("1", parsed.code)
             assertEquals(" 1\n", parsed.rawOutput)
             assertFalse(parsed.truncated)
+            assertEquals(emptyList<ClassProbability>(), parsed.classProbabilities)
 
             // Verify engine seam received rendered prompt + trailingCue + GBNF grammar
             assertEquals(1, fakeEngine.calls.size)
@@ -472,6 +474,10 @@ class LocalLlmSetupViewModelTest {
                 .lastTestResult as LocalLlmAdHocTestResult.Parsed
             assertEquals("non-political", parsed.label)
             assertEquals("2", parsed.code)
+            assertEquals(
+                listOf(ClassProbability("political", "1", 0.2f), ClassProbability("non-political", "2", 0.8f)),
+                parsed.classProbabilities,
+            )
         }
     }
 
