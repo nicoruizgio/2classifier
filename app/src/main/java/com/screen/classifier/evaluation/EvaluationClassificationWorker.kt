@@ -8,6 +8,7 @@ import com.screen.classifier.ClassifierApplication
 import com.screen.classifier.classifier.LocalLlmGenerateFn
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmStatus
+import com.screen.classifier.coroutines.ActiveWork
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.domain.ClassifierBackendType
@@ -29,7 +30,10 @@ class EvaluationClassificationWorker(
     workerParams: WorkerParameters,
 ) : CoroutineWorker(appContext, workerParams) {
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result =
+        activeDatasets.track(id, inputData.getLong(KEY_DATASET_ID, -1L)) { classify() }
+
+    private suspend fun classify(): Result {
         val datasetId = inputData.getLong(KEY_DATASET_ID, -1L)
         if (datasetId <= 0L) {
             return Result.failure(
@@ -168,6 +172,8 @@ class EvaluationClassificationWorker(
         const val KEY_COMPLETED_UNITS = "completed_units"
         const val KEY_TOTAL_UNITS = "total_units"
         const val KEY_ERROR_MESSAGE = "error_message"
+
+        internal val activeDatasets = ActiveWork()
 
         @Volatile
         internal var dependenciesProvider: (Context) -> EvaluationWorkerDependencies =

@@ -2,7 +2,11 @@ package com.screen.classifier.classifier
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -20,6 +24,9 @@ internal interface LlamaCppNativeBridge {
         maxTokens: Int,
         temperature: Float,
     ): String?
+
+    /** While set, a running or later [generate] stops early and returns null. Callable from any thread. */
+    fun setAbortRequested(handle: Long, requested: Boolean)
 
     fun getLastError(handle: Long): String?
     fun getLastReusedPrefixTokens(handle: Long): Int
@@ -77,6 +84,9 @@ internal object JniLlamaCppBridge : LlamaCppNativeBridge {
         temperature = temperature,
     )
 
+    override fun setAbortRequested(handle: Long, requested: Boolean) =
+        nativeSetAbortRequested(handle, requested)
+
     override fun getLastError(handle: Long): String? = nativeGetLastError(handle)
 
     override fun getLastReusedPrefixTokens(handle: Long): Int = nativeGetLastReusedPrefixTokens(handle)
@@ -93,6 +103,7 @@ internal object JniLlamaCppBridge : LlamaCppNativeBridge {
         temperature: Float,
     ): String?
 
+    private external fun nativeSetAbortRequested(handle: Long, requested: Boolean)
     private external fun nativeGetLastError(handle: Long): String?
     private external fun nativeGetLastReusedPrefixTokens(handle: Long): Int
 }
@@ -105,6 +116,7 @@ internal object JniLlamaCppBridge : LlamaCppNativeBridge {
  * - Safe context-budget truncation via native tokenization before inference.
  * - KV-cache prompt-prefix reuse across sequential calls sharing the same `promptPrefix`.
  * - Deterministic greedy decoding (`temperature = 0.0f`) and GBNF grammar-constrained sampling.
+ * - Cancelling the calling coroutine aborts native inference instead of waiting for it to finish.
  * - Clean, idempotent native resource release via [close].
  */
 class LlamaCppEngine private constructor(
@@ -138,11 +150,24 @@ class LlamaCppEngine private constructor(
                         false
                     } else {
                         activeNativeCalls += 1
+                        bridge.setAbortRequested(handle, false)
                         true
                     }
                 }
                 if (!acquired) {
                     return@withLock LocalLlmGenerationResult.Failure("Local LLM engine is closed.")
+                }
+
+                var isGenerating = true
+                val abortOnCancel = launch(start = CoroutineStart.UNDISPATCHED) {
+                    suspendCancellableCoroutine<Unit> { continuation ->
+                        // Runs on the cancelling thread, as this one is blocked in native code.
+                        continuation.invokeOnCancellation {
+                            synchronized(handleLock) {
+                                if (isGenerating) bridge.setAbortRequested(handle, true)
+                            }
+                        }
+                    }
                 }
 
                 try {
@@ -169,6 +194,8 @@ class LlamaCppEngine private constructor(
                         maxTokens = options.maxTokens,
                         temperature = options.temperature,
                     )
+                    // An aborted call returns null, which must not be recorded as an inference error.
+                    ensureActive()
 
                     if (rawOutput == null) {
                         val nativeError = bridge.getLastError(handle)
@@ -191,6 +218,7 @@ class LlamaCppEngine private constructor(
                     )
                 } finally {
                     val shouldFree = synchronized(handleLock) {
+                        isGenerating = false
                         activeNativeCalls -= 1
                         if (isClosed && activeNativeCalls == 0 && !nativeFreed) {
                             nativeFreed = true
@@ -199,6 +227,7 @@ class LlamaCppEngine private constructor(
                             false
                         }
                     }
+                    abortOnCancel.cancel()
                     if (shouldFree) {
                         bridge.freeModel(handle)
                     }

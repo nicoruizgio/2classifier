@@ -130,11 +130,11 @@ class SessionClassificationRunner(
             return SessionClassificationOutcome.Failed(run.sessionId, runId, 0, units.size, message)
         }
 
-        classificationRepository.markRunRunning(runId, units.size)
-        onProgress(0, units.size)
-
         var processedCount = 0
         try {
+            classificationRepository.markRunRunning(runId, units.size)
+            onProgress(0, units.size)
+
             for (unit in units) {
                 currentCoroutineContext().ensureActive()
 
@@ -221,11 +221,11 @@ class SessionClassificationRunner(
         val gbnfGrammar = GbnfGrammarBuilder.buildFromClasses(run.promptClasses)
         val generationOptions = LocalLlmGenerationOptions(contextSize = llmContextSize)
 
-        classificationRepository.markRunRunning(runId, units.size)
-        onProgress(0, units.size)
-
         var processedCount = 0
         try {
+            classificationRepository.markRunRunning(runId, units.size)
+            onProgress(0, units.size)
+
             for (unit in units) {
                 currentCoroutineContext().ensureActive()
 

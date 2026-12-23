@@ -92,8 +92,11 @@ class WorkManagerSessionClassificationScheduler(
 
     override suspend fun cancelClassification(sessionId: Long) {
         WorkManager.getInstance(context).cancelUniqueWork(uniqueWorkName(sessionId))
-        val latest = classificationRepository.getLatestRun(sessionId)
-        if (latest != null && latest.status == SessionClassificationStatus.QUEUED) {
+        // An active worker marks its own RUNNING run cancelled once it has stopped.
+        val hasActiveWork = SessionClassificationWorker.activeSessions.isActive(sessionId)
+        val latest = classificationRepository.getLatestRun(sessionId) ?: return
+        val isStuck = latest.status == SessionClassificationStatus.RUNNING && !hasActiveWork
+        if (latest.status == SessionClassificationStatus.QUEUED || isStuck) {
             classificationRepository.markRunCancelled(
                 runId = latest.id,
                 processedUnits = latest.processedUnits,

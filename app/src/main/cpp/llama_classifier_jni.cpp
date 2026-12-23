@@ -41,7 +41,13 @@ struct LlamaSession {
     std::vector<llama_token> cached_prefix_tokens;
     int32_t last_reused_prefix_tokens = 0;
     std::string last_error;
+    // Set from another thread to stop a running nativeGenerate.
+    std::atomic<bool> abort_requested{false};
 };
+
+bool is_abort_requested(void *data) {
+    return static_cast<LlamaSession *>(data)->abort_requested.load(std::memory_order_relaxed);
+}
 
 std::string jstring_to_utf8(JNIEnv *env, jstring jstr) {
     if (jstr == nullptr) {
@@ -204,6 +210,7 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeLoadModel(
     session->ctx = ctx;
     session->vocab = llama_model_get_vocab(model);
     session->n_ctx = static_cast<int32_t>(llama_n_ctx(ctx));
+    llama_set_abort_callback(ctx, is_abort_requested, session);
 
     LOGI("Loaded GGUF model %s (n_ctx=%d, threads=%d)", model_path.c_str(), session->n_ctx, threads);
     return reinterpret_cast<jlong>(session);
@@ -401,6 +408,20 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
     llama_sampler_free(sampler);
 
     return env->NewStringUTF(generated.c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeSetAbortRequested(
+    JNIEnv * /* env */,
+    jobject /* thiz */,
+    jlong handle,
+    jboolean requested
+) {
+    if (handle == 0) {
+        return;
+    }
+    auto *session = reinterpret_cast<LlamaSession *>(handle);
+    session->abort_requested.store(requested == JNI_TRUE, std::memory_order_relaxed);
 }
 
 JNIEXPORT jstring JNICALL

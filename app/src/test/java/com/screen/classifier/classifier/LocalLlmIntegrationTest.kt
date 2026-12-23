@@ -1,11 +1,17 @@
 package com.screen.classifier.classifier
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
+import kotlin.system.measureTimeMillis
 
 /**
  * Opt-in integration test exercising the real native `llama.cpp` JNI engine ([LlamaCppEngine])
@@ -94,6 +100,48 @@ class LocalLlmIntegrationTest {
                 assertEquals(firstOutput, (repeat as LocalLlmGenerationResult.Success).rawOutput.trim())
             }
         }
+
+    @Test
+    fun `cancelling a real llama_cpp generation stops it early and leaves the engine usable`() = runBlocking {
+        val ggufFile = resolveGgufModelFile()
+        assumeTrue(
+            "Skipping real local LLM test: no .gguf model found. " +
+                "Set LOCAL_LLM_GGUF_PATH or run scripts/download_qwen3_gguf.sh to enable.",
+            ggufFile != null && ggufFile.isFile,
+        )
+        assumeTrue(
+            "Skipping real local LLM test: native library 'llama_classifier_jni' is not on java.library.path.",
+            LlamaCppEngine.isNativeLibraryAvailable(),
+        )
+
+        LlamaCppEngine.load(modelFile = ggufFile!!, contextSize = 2048).use { engine ->
+            val longInput = LocalLlmPromptInput(
+                promptPrefix = "Classify this post as 1 or 2.\nPost: ",
+                unitSuffix = "The parliament voted on a new tax bill today. ".repeat(150),
+                trailingCue = "\nCode: ",
+            )
+            val options = LocalLlmGenerationOptions(maxTokens = 4)
+            val grammar = """root ::= "1" | "2""""
+
+            var uncancelled: LocalLlmGenerationResult? = null
+            val fullMillis = measureTimeMillis { uncancelled = engine.generate(longInput, grammar, options) }
+            assertTrue("Expected Success, got $uncancelled", uncancelled is LocalLlmGenerationResult.Success)
+
+            val generation = async(Dispatchers.Default) { engine.generate(longInput, grammar, options) }
+            delay(fullMillis / 4)
+            assertTrue("Generation finished before it could be cancelled", generation.isActive)
+            val stopMillis = measureTimeMillis { generation.cancelAndJoin() }
+            println("Full generation: $fullMillis ms; stopped $stopMillis ms after cancelling")
+            assertTrue("Took $stopMillis ms of $fullMillis ms to stop", stopMillis < fullMillis / 4)
+
+            val afterCancel = engine.generate(longInput, grammar, options)
+            assertTrue("Expected Success, got $afterCancel", afterCancel is LocalLlmGenerationResult.Success)
+            assertEquals(
+                (uncancelled as LocalLlmGenerationResult.Success).rawOutput,
+                (afterCancel as LocalLlmGenerationResult.Success).rawOutput,
+            )
+        }
+    }
 
     private fun resolveGgufModelFile(): File? {
         val envPath = System.getenv("LOCAL_LLM_GGUF_PATH")?.takeIf { it.isNotBlank() }?.let(::File)
