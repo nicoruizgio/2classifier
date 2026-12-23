@@ -11,7 +11,7 @@ endif()
 if(NOT EXISTS "${LLAMA_CPP_DIR}/CMakeLists.txt")
     message(FATAL_ERROR
         "llama.cpp source not found at ${LLAMA_CPP_DIR}. "
-        "Run scripts/download_qwen3_gguf.sh --setup-llamacpp (or clone https://github.com/ggml-org/llama.cpp into app/src/main/cpp/llama.cpp)."
+        "Run scripts/download_qwen3_gguf.sh --setup-llamacpp."
     )
 endif()
 

@@ -56,3 +56,34 @@ jobs:
           name: lint-report
           path: app/build/reports/lint-results-debug.*
           if-no-files-found: ignore
+
+  native-build:
+    name: Native ARM64 build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      # The runner image has neither version. Stating them here, from the same file
+      # Gradle reads, keeps Gradle from downloading different ones on its own.
+      - name: Install the NDK and CMake versions set in gradle.properties
+        run: |
+          ndk="$(sed -n 's/^nativeNdkVersion=//p' gradle.properties)"
+          cmake="$(sed -n 's/^nativeCmakeVersion=//p' gradle.properties)"
+          echo "NDK ${ndk}, CMake ${cmake}"
+          grep -F "sdkmanager \"ndk;${ndk}\" \"cmake;${cmake}\"" docs/local-llm-setup.md || {
+            echo "::error file=docs/local-llm-setup.md::The setup guide must install NDK ${ndk} and CMake ${cmake}"
+            exit 1
+          }
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${ndk}" "cmake;${cmake}"
+      - name: Get the pinned llama.cpp
+        run: ./scripts/download_qwen3_gguf.sh --setup-llamacpp --skip-download
+      - run: ./gradlew assembleDebug -PenableNativeLlm=true --stacktrace
+      - name: Check that the APK contains the native library
+        run: unzip -l app/build/outputs/apk/debug/app-debug.apk lib/arm64-v8a/libllama_classifier_jni.so
