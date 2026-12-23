@@ -18,6 +18,14 @@ tasks.named("detekt") {
     dependsOn("detektDebug")
 }
 
+// detekt reads the generated Room sources without declaring that it needs them (as of 2.0.0-alpha.7).
+tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
+    when (name) {
+        "detektDebug" -> dependsOn("kspDebugKotlin")
+        "detektRelease" -> dependsOn("kspReleaseKotlin")
+    }
+}
+
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.isFile) {
