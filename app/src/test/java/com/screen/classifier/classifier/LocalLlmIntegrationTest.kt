@@ -20,7 +20,8 @@ import kotlin.system.measureTimeMillis
  * Mirrors [OnnxZeroShotClassifierIntegrationTest]: skips cleanly when no `.gguf` model or native
  * library is present in the local test environment.
  *
- * To run locally:
+ * To run locally, after building the native library for this computer (docs/local-llm-setup.md):
+ *   LOCAL_LLM_NATIVE_LIB_DIR=/path/to/app/build/host-native/bin \
  *   LOCAL_LLM_GGUF_PATH=/path/to/Qwen3-1.7B-Q8_0.gguf \
  *   ./gradlew testDebugUnitTest --tests "*LocalLlmIntegrationTest*"
  */

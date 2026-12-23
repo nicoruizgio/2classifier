@@ -114,9 +114,22 @@ android {
         compose = true
     }
 
+    packaging {
+        jniLibs {
+            // Has Android extract the libraries at install time: ggml looks for its CPU
+            // variants as files in a directory, and cannot see them inside the APK.
+            useLegacyPackaging = true
+        }
+    }
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            all { test ->
+                // For the opt-in LocalLlmIntegrationTest. Gradle overrides a path set in JAVA_TOOL_OPTIONS.
+                providers.environmentVariable("LOCAL_LLM_NATIVE_LIB_DIR").orNull
+                    ?.let { test.systemProperty("java.library.path", it) }
+            }
         }
     }
 }

@@ -47,6 +47,16 @@ Then check that `llama.cpp` was compiled with full optimisation, as CI does:
 ./scripts/check_native_optimisation.py
 ```
 
+And that the APK contains the JNI library, the `llama.cpp` libraries, and every `ggml` CPU variant, all extracted at install time:
+
+```bash
+./scripts/check_apk_native_libs.py
+```
+
+At run time `ggml` picks the fastest variant the CPU supports. `adb logcat -s LlamaClassifierJNI` shows which one after a model load.
+
+To run the native code on this computer, see [Running the Opt-In Real-Model Integration Test](../local-llm-setup.md#3-running-the-opt-in-real-model-integration-test).
+
 ## Done for native changes
 
 A change is native when it touches `app/src/main/cpp/`, the `llama.cpp` version, the Kotlin `external` declarations, or the native build configuration. It is done when the ticket report and the PR both state one of:

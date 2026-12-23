@@ -15,8 +15,12 @@ if(NOT EXISTS "${LLAMA_CPP_DIR}/CMakeLists.txt")
     )
 endif()
 
-# Configure llama.cpp as a minimal static library for ARM64 Android inference.
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+# Configure llama.cpp as minimal shared libraries for ARM64 Android inference.
+# ggml builds one CPU backend library per set of CPU features and picks one at run time.
+set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
+set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
+set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -27,6 +31,7 @@ set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(GGML_VULKAN OFF CACHE BOOL "" FORCE)
 set(GGML_CUDA OFF CACHE BOOL "" FORCE)
 set(GGML_METAL OFF CACHE BOOL "" FORCE)
+set(GGML_BLAS OFF CACHE BOOL "" FORCE)
 set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 
 # Debug builds have no -O flag, which makes inference far too slow to use. These follow
@@ -50,10 +55,20 @@ target_compile_options(llama_classifier_jni PRIVATE
     -Wextra
 )
 
-find_library(log-lib log)
-
 target_link_libraries(llama_classifier_jni PRIVATE
     llama
     ggml
-    ${log-lib}
 )
+
+if(ANDROID)
+    find_library(log-lib log)
+    target_link_libraries(llama_classifier_jni PRIVATE ${log-lib})
+else()
+    # Development computer, for the opt-in real-model test: see docs/local-llm-setup.md.
+    find_package(JNI REQUIRED)
+    target_include_directories(llama_classifier_jni PRIVATE ${JNI_INCLUDE_DIRS})
+    # The CPU backends are looked up beside this library. llama.cpp puts them in bin.
+    set_target_properties(llama_classifier_jni PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    )
+endif()

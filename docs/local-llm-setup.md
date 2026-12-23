@@ -45,13 +45,25 @@ JVM unit tests (`./gradlew testDebugUnitTest`) run without Android NDK or CMake 
    ./gradlew assembleDebug -PenableNativeLlm=true
    ```
 
+   The APK contains one CPU library for each set of ARM CPU features. When it loads a model, the app picks the fastest one the phone supports, so the same APK works on older ARM64 phones. Android extracts these libraries at install time, so the installed app takes more space than the APK.
+
 ## 3. Running the Opt-In Real-Model Integration Test
 
 `LocalLlmIntegrationTest` mirrors `OnnxZeroShotClassifierIntegrationTest` and skips cleanly when no `.gguf` model or native library is present.
 
-When a `.gguf` model and host-compiled `libllama_classifier_jni` are available on `java.library.path`:
+Build the native library for your computer first. This needs the `llama.cpp` checkout and CMake from section 2, a C++ compiler, and a JDK (`JAVA_HOME`). Set `cmake_bin` to your Android SDK's CMake directory:
 
 ```bash
+cmake_bin="$HOME/Library/Android/sdk/cmake/3.22.1/bin"
+"$cmake_bin/cmake" -G Ninja -DCMAKE_MAKE_PROGRAM="$cmake_bin/ninja" \
+  -S app/src/main/cpp -B app/build/host-native
+"$cmake_bin/cmake" --build app/build/host-native
+```
+
+Then run the test. Keep the CPU libraries in the same directory as `libllama_classifier_jni`, where it looks for them:
+
+```bash
+LOCAL_LLM_NATIVE_LIB_DIR="$(pwd)/app/build/host-native/bin" \
 LOCAL_LLM_GGUF_PATH="$(pwd)/exported_llm/Qwen3-1.7B-Q8_0.gguf" \
 ./gradlew testDebugUnitTest --tests "*LocalLlmIntegrationTest*"
 ```
