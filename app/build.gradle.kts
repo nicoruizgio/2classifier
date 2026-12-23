@@ -37,14 +37,23 @@ val androidSdkDir: File? = (localProps.getProperty("sdk.dir") ?: System.getenv("
     ?.let(::File)
 val nativeNdkVersion = providers.gradleProperty("nativeNdkVersion").get()
 val nativeCmakeVersion = providers.gradleProperty("nativeCmakeVersion").get()
-val hasLocalNdkAndCmake = androidSdkDir != null &&
-    File(androidSdkDir, "ndk/$nativeNdkVersion").isDirectory &&
-    File(androidSdkDir, "cmake/$nativeCmakeVersion").isDirectory
+val missingNativeTools = listOf("ndk" to nativeNdkVersion, "cmake" to nativeCmakeVersion)
+    .filterNot { (tool, version) -> androidSdkDir?.resolve("$tool/$version")?.isDirectory == true }
 val llamaCppSourcePresent = file("src/main/cpp/llama.cpp/CMakeLists.txt").isFile
-val enableNativeLlm = providers.gradleProperty("enableNativeLlm")
+val enableNativeLlmProperty = providers.gradleProperty("enableNativeLlm")
+val enableNativeLlm = enableNativeLlmProperty
     .map { it.equals("true", ignoreCase = true) }
-    .orElse(llamaCppSourcePresent && hasLocalNdkAndCmake)
+    .orElse(llamaCppSourcePresent && missingNativeTools.isEmpty())
     .get()
+
+if (!enableNativeLlmProperty.isPresent && llamaCppSourcePresent && missingNativeTools.isNotEmpty()) {
+    logger.warn(
+        "WARNING: llama.cpp is checked out, but this build leaves out the native library. " +
+            "Missing from the Android SDK (${androidSdkDir ?: "location not set"}): " +
+            missingNativeTools.joinToString { (tool, version) -> "$tool $version" } +
+            ". See docs/local-llm-setup.md.",
+    )
+}
 
 android {
     namespace = "com.screen.classifier"

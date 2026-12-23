@@ -39,7 +39,7 @@ Build:
 ./gradlew assembleDebug -PenableNativeLlm=true
 ```
 
-Keep the `-PenableNativeLlm=true` flag: without it, Gradle silently leaves the native library out when a prerequisite is missing, and the build still succeeds.
+Keep the `-PenableNativeLlm=true` flag: without it, Gradle leaves the native library out when a prerequisite is missing, and the build still succeeds. It warns if the NDK or CMake is missing, but not if `llama.cpp` is.
 
 ## Done for native changes
 
