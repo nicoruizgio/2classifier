@@ -8,6 +8,7 @@ import com.screen.classifier.ClassifierApplication
 import com.screen.classifier.classifier.LocalLlmGenerateFn
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmStatus
+import com.screen.classifier.coroutines.ActiveWork
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.SessionClassificationRepository
 import com.screen.classifier.domain.Clock
@@ -29,7 +30,10 @@ class SessionClassificationWorker(
     workerParams: WorkerParameters,
 ) : CoroutineWorker(appContext, workerParams) {
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result =
+        activeSessions.track(id, inputData.getLong(KEY_SESSION_ID, -1L)) { classify() }
+
+    private suspend fun classify(): Result {
         val runId = inputData.getLong(KEY_RUN_ID, -1L)
         if (runId <= 0L) {
             return Result.failure(
@@ -113,6 +117,8 @@ class SessionClassificationWorker(
         const val KEY_PROCESSED_UNITS = "processed_units"
         const val KEY_TOTAL_UNITS = "total_units"
         const val KEY_ERROR_MESSAGE = "error_message"
+
+        internal val activeSessions = ActiveWork()
 
         @Volatile
         internal var dependenciesProvider: (Context) -> SessionWorkerDependencies =

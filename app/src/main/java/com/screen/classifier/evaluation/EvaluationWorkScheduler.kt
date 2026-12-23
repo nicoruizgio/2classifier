@@ -81,8 +81,12 @@ class WorkManagerEvaluationWorkScheduler(
 
     override suspend fun cancelClassification(datasetId: Long) {
         WorkManager.getInstance(context).cancelUniqueWork(uniqueWorkName(datasetId))
-        val current = repository.getDataset(datasetId)
-        if (current != null && current.classificationStatus == EvaluationClassificationStatus.QUEUED) {
+        // An active worker marks its own RUNNING run cancelled once it has stopped.
+        val hasActiveWork = EvaluationClassificationWorker.activeDatasets.isActive(datasetId)
+        val current = repository.getDataset(datasetId) ?: return
+        val status = current.classificationStatus
+        val isStuck = status == EvaluationClassificationStatus.RUNNING && !hasActiveWork
+        if (status == EvaluationClassificationStatus.QUEUED || isStuck) {
             repository.markCancelled(datasetId, current.classifiedUnitCount)
         }
     }

@@ -127,14 +127,18 @@ class EvaluationClassificationRunner(
             ?.takeIf { it.isNotEmpty() }
             ?: dataset.hypothesisTemplate
 
-        val runId = repository.beginClassificationRun(
-            datasetId = datasetId,
-            hypothesisTemplateOverride = hypothesisTemplate,
-        )
-        onProgress(0, units.size)
+        // Not cancellable: without the run id, a cancelled run could not be marked cancelled.
+        val runId = withContext(NonCancellable) {
+            repository.beginClassificationRun(
+                datasetId = datasetId,
+                hypothesisTemplateOverride = hypothesisTemplate,
+            )
+        }
 
         var completedCount = 0
         try {
+            onProgress(0, units.size)
+
             for (unit in units) {
                 currentCoroutineContext().ensureActive()
 
@@ -250,18 +254,22 @@ class EvaluationClassificationRunner(
         val gbnfGrammar = GbnfGrammarBuilder.buildFromClasses(prompt.classes)
         val generationOptions = LocalLlmGenerationOptions(contextSize = llmContextSize)
 
-        val runId = repository.createLlmRun(
-            datasetId = datasetId,
-            modelName = modelName,
-            prompt = prompt,
-            totalUnits = units.size,
-            status = EvaluationClassificationStatus.RUNNING,
-            createdAtMillis = clock.nowMillis(),
-        )
-        onProgress(0, units.size)
+        // Not cancellable: without the run id, a cancelled run could not be marked cancelled.
+        val runId = withContext(NonCancellable) {
+            repository.createLlmRun(
+                datasetId = datasetId,
+                modelName = modelName,
+                prompt = prompt,
+                totalUnits = units.size,
+                status = EvaluationClassificationStatus.RUNNING,
+                createdAtMillis = clock.nowMillis(),
+            )
+        }
 
         var completedCount = 0
         try {
+            onProgress(0, units.size)
+
             for (unit in units) {
                 currentCoroutineContext().ensureActive()
 
