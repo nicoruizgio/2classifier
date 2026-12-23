@@ -1,3 +1,4 @@
+import com.android.build.api.artifact.SingleArtifact
 import java.util.Properties
 
 plugins {
@@ -118,6 +119,22 @@ android {
             isIncludeAndroidResources = true
         }
     }
+}
+
+// MergedManifestPermissionsTest reads the merged manifest of every variant, whichever variant it runs for.
+// As task inputs, they are regenerated when stale, and a missing one fails the build.
+androidComponents {
+    onVariants { variant ->
+        val manifest = MergedManifestArgument(variant.name, variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+        tasks.withType<Test>().configureEach { jvmArgumentProviders += manifest }
+    }
+}
+
+class MergedManifestArgument(
+    @get:Input val variantName: String,
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) val manifest: Provider<RegularFile>,
+) : CommandLineArgumentProvider {
+    override fun asArguments() = listOf("-DmergedManifest.$variantName=${manifest.get().asFile.absolutePath}")
 }
 
 dependencies {
