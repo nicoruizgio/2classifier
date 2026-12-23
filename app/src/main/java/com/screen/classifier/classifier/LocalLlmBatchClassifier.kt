@@ -19,8 +19,9 @@ data class LocalLlmUnitClassification(
 )
 
 /**
- * Shared per-unit Local LLM classification helper used by both Evaluation and Session
- * batch runners.
+ * Shared per-unit Local LLM classifier used by Session and Evaluation Dataset runs and by the
+ * Model tab test. Callers supply the Classification Prompt and the text; how the model is asked
+ * and how its answer is read stay in here.
  *
  * Ensures:
  * - Consistent prompt rendering with a reusable `promptPrefix` for KV-cache prefix reuse.
@@ -56,7 +57,6 @@ object LocalLlmBatchClassifier {
         instructions: String,
         classes: List<ClassificationPromptClass>,
         contentUnitText: String,
-        gbnfGrammar: String,
         generate: LocalLlmGenerateFn,
         options: LocalLlmGenerationOptions = LocalLlmGenerationOptions(),
     ): LocalLlmUnitClassification {
@@ -66,6 +66,7 @@ object LocalLlmBatchClassifier {
             contentUnitText = contentUnitText,
             options = options,
         )
+        val gbnfGrammar = GbnfGrammarBuilder.buildFromClasses(classes)
         val generationResult = try {
             generate(
                 truncated.toPromptInput(),

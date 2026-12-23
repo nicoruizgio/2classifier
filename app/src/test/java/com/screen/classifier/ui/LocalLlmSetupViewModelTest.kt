@@ -376,6 +376,93 @@ class LocalLlmSetupViewModelTest {
         }
     }
 
+    @Test
+    fun adHocTestShortensLongTextAsARunDoesAndSaysSo() = runBlocking {
+        withTimeout(10_000L) {
+            modelStore.importStream(
+                input = ByteArrayInputStream("GGUF_FAKE_BYTES".toByteArray()),
+                targetFileName = "Qwen3-1.7B-Q4_K_M.gguf",
+            )
+            var rawOutput = "1"
+            lateinit var fakeEngine: FakeLocalLlmEngine
+            val manager = LocalLlmManager(
+                modelStore = modelStore,
+                defaultContextSize = 256,
+                loader = { ggufFile, contextSize ->
+                    FakeLocalLlmEngine(
+                        modelName = ggufFile.name,
+                        contextSize = contextSize,
+                        onGenerate = { _, _, _ ->
+                            LocalLlmGenerationResult.Success(rawOutput = rawOutput, truncated = false)
+                        },
+                    ).also { fakeEngine = it }
+                },
+            )
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Political Binary",
+                    instructions = "Decide if this Instagram post is political.",
+                    classes = listOf(
+                        ClassificationPromptClass(label = "political", code = "1"),
+                        ClassificationPromptClass(label = "non-political", code = "2"),
+                    ),
+                ),
+            )
+            val viewModel = createViewModel(manager)
+            viewModel.uiState.first { it.selectedTestPromptId == prompt.id }
+            val longText = "parliament ".repeat(1_000).trim()
+
+            viewModel.updateTestText(longText)
+            viewModel.runAdHocTest()
+
+            val parsed = viewModel.uiState.first { !it.isRunningTest && it.lastTestResult != null }
+                .lastTestResult as LocalLlmAdHocTestResult.Parsed
+            assertEquals("political", parsed.label)
+            assertTrue(parsed.truncated)
+            val (input, _, options) = fakeEngine.calls.single()
+            assertTrue(input.unitSuffix.length < longText.length)
+            assertTrue(input.unitSuffix.startsWith("parliament parliament"))
+            assertTrue(input.unitSuffix.endsWith("..."))
+            assertTrue(input.promptPrefix.contains("Decide if this Instagram post is political."))
+            assertEquals(256, options.contextSize)
+
+            // An invalid answer to shortened text says so too
+            rawOutput = "maybe"
+            viewModel.runAdHocTest()
+            val invalid = viewModel.uiState.first {
+                !it.isRunningTest && it.lastTestResult is LocalLlmAdHocTestResult.InvalidOutput
+            }.lastTestResult as LocalLlmAdHocTestResult.InvalidOutput
+            assertEquals("maybe", invalid.rawOutput)
+            assertTrue(invalid.truncated)
+        }
+    }
+
+    @Test
+    fun adHocTestShowsWhyTheModelCouldNotLoad() = runBlocking {
+        withTimeout(10_000L) {
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Sentiment",
+                    instructions = "Classify sentiment.",
+                    classes = listOf(
+                        ClassificationPromptClass(label = "positive", code = "A"),
+                        ClassificationPromptClass(label = "negative", code = "B"),
+                    ),
+                ),
+            )
+            val viewModel = createViewModel(LocalLlmManager(modelStore = modelStore))
+            viewModel.uiState.first { it.selectedTestPromptId == prompt.id }
+
+            viewModel.updateTestText("Great coffee today!")
+            viewModel.runAdHocTest()
+
+            val error = viewModel.uiState.first { !it.isRunningTest && it.lastTestResult != null }
+                .lastTestResult as LocalLlmAdHocTestResult.Error
+            assertEquals("Sentiment", error.promptName)
+            assertEquals("Import a .gguf local LLM model file first.", error.message)
+        }
+    }
+
     private class FakeLocalLlmEngine(
         override val modelName: String,
         override val contextSize: Int = LocalLlmGenerationOptions.DEFAULT_CONTEXT_SIZE,

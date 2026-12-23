@@ -6,7 +6,12 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
+
+#ifdef __linux__
+#include <sched.h>
+#endif
 
 #include "llama.h"
 
@@ -230,6 +235,37 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeLoadModel(
 
     LOGI("Loaded GGUF model %s (n_ctx=%d, threads=%d)", model_path.c_str(), session->n_ctx, threads);
     return reinterpret_cast<jlong>(session);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeAllowedCores(
+    JNIEnv * /* env */,
+    jobject /* thiz */
+) {
+#ifdef __linux__
+    // Pid 0 is the calling thread, whose affinity the inference worker threads inherit.
+    cpu_set_t allowed;
+    CPU_ZERO(&allowed);
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) == 0) {
+        return static_cast<jint>(CPU_COUNT(&allowed));
+    }
+#endif
+    // 0 when unknown.
+    return static_cast<jint>(std::thread::hardware_concurrency());
+}
+
+JNIEXPORT void JNICALL
+Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeSetThreadCount(
+    JNIEnv * /* env */,
+    jobject /* thiz */,
+    jlong handle,
+    jint threads
+) {
+    if (handle == 0) {
+        return;
+    }
+    auto *session = reinterpret_cast<LlamaSession *>(handle);
+    llama_set_n_threads(session->ctx, threads, threads);
 }
 
 JNIEXPORT void JNICALL

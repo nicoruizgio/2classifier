@@ -41,6 +41,12 @@ Build:
 
 Keep the `-PenableNativeLlm=true` flag: without it, Gradle leaves the native library out when a prerequisite is missing, and the build still succeeds. It warns if the NDK or CMake is missing, but not if `llama.cpp` is.
 
+Then check that `llama.cpp` was compiled with full optimisation, as CI does:
+
+```bash
+./scripts/check_native_optimisation.py
+```
+
 ## Done for native changes
 
 A change is native when it touches `app/src/main/cpp/`, the `llama.cpp` version, the Kotlin `external` declarations, or the native build configuration. It is done when the ticket report and the PR both state one of:

@@ -26,6 +26,8 @@ class LlamaCppEngineTest {
 
             val fakeBridge = object : LlamaCppNativeBridge {
                 override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 42L
+                override fun allowedCores(): Int = 4
+                override fun setThreadCount(handle: Long, threads: Int) = Unit
                 override fun freeModel(handle: Long) = Unit
                 override fun countTokens(handle: Long, text: String, addSpecial: Boolean): Int = text.length
                 override fun generate(
@@ -87,6 +89,8 @@ class LlamaCppEngineTest {
         var freeCount = 0
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 77L
+            override fun allowedCores(): Int = 4
+            override fun setThreadCount(handle: Long, threads: Int) = Unit
             override fun freeModel(handle: Long) {
                 freeCount += 1
             }
@@ -136,6 +140,8 @@ class LlamaCppEngineTest {
 
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 99L
+            override fun allowedCores(): Int = 4
+            override fun setThreadCount(handle: Long, threads: Int) = Unit
             override fun freeModel(handle: Long) {
                 freeCount.incrementAndGet()
             }
@@ -194,6 +200,8 @@ class LlamaCppEngineTest {
     fun `generate rethrows CancellationException instead of returning Failure`() = runTest {
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 55L
+            override fun allowedCores(): Int = 4
+            override fun setThreadCount(handle: Long, threads: Int) = Unit
             override fun freeModel(handle: Long) = Unit
             override fun countTokens(handle: Long, text: String, addSpecial: Boolean): Int = text.length
             override fun generate(
@@ -233,6 +241,8 @@ class LlamaCppEngineTest {
         val calls = AtomicInteger(0)
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 66L
+            override fun allowedCores(): Int = 4
+            override fun setThreadCount(handle: Long, threads: Int) = Unit
             override fun freeModel(handle: Long) = Unit
             override fun countTokens(handle: Long, text: String, addSpecial: Boolean): Int = text.length
             override fun generate(
@@ -272,5 +282,69 @@ class LlamaCppEngineTest {
 
         assertTrue(engine.generate(LocalLlmPromptInput("Second")) is LocalLlmGenerationResult.Success)
         assertFalse("Finishing normally requested an abort", abortRequested.get())
+    }
+
+    @Test
+    fun `8 allowed cores give 6 threads`() = assertThreadsUsed(allowedCores = listOf(8), expected = listOf(6))
+
+    @Test
+    fun `3 allowed cores give 3 threads`() = assertThreadsUsed(allowedCores = listOf(3), expected = listOf(3))
+
+    @Test
+    fun `1 allowed core gives 1 thread`() = assertThreadsUsed(allowedCores = listOf(1), expected = listOf(1))
+
+    @Test
+    fun `an unknown number of allowed cores gives 1 thread`() =
+        assertThreadsUsed(allowedCores = listOf(0), expected = listOf(1))
+
+    @Test
+    fun `thread count follows the allowed cores from one unit to the next`() =
+        assertThreadsUsed(allowedCores = listOf(8, 3, 8), expected = listOf(6, 3, 6))
+
+    /** Classifies one unit per entry of [allowedCores] and checks the thread count each one ran with. */
+    private fun assertThreadsUsed(allowedCores: List<Int>, expected: List<Int>) = runTest {
+        var coresNow = 0
+        var threadsNow: Int? = null
+        val threadsUsed = mutableListOf<Int?>()
+        val fakeBridge = object : LlamaCppNativeBridge {
+            override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 88L
+            override fun allowedCores(): Int = coresNow
+            override fun setThreadCount(handle: Long, threads: Int) {
+                assertEquals(88L, handle)
+                threadsNow = threads
+            }
+
+            override fun freeModel(handle: Long) = Unit
+            override fun countTokens(handle: Long, text: String, addSpecial: Boolean): Int = text.length
+            override fun generate(
+                handle: Long,
+                promptPrefix: String,
+                unitSuffix: String,
+                gbnfGrammar: String?,
+                maxTokens: Int,
+                temperature: Float,
+            ): String {
+                threadsUsed += threadsNow
+                return "1"
+            }
+
+            override fun setAbortRequested(handle: Long, requested: Boolean) = Unit
+            override fun getLastError(handle: Long): String? = null
+            override fun getLastReusedPrefixTokens(handle: Long): Int = 0
+        }
+        val engine = LlamaCppEngine.createForTesting(
+            handle = 88L,
+            modelName = "Qwen3-1.7B-Q4_K_M.gguf",
+            contextSize = 512,
+            bridge = fakeBridge,
+            inferenceDispatcher = Dispatchers.Unconfined,
+        )
+
+        allowedCores.forEach { cores ->
+            coresNow = cores
+            assertTrue(engine.generate(LocalLlmPromptInput("Unit")) is LocalLlmGenerationResult.Success)
+        }
+
+        assertEquals(expected, threadsUsed)
     }
 }
