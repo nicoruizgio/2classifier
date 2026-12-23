@@ -310,6 +310,8 @@ class SessionBackedEvaluationDatasetsTest {
                 workScheduler = fakeScheduler,
                 classifierManager = classifierManager,
             ))
+            // uiState starts empty, so wait for the dataset to appear before waiting for it to go
+            listVm.uiState.first { state -> state.datasets.any { it.id == dsToDeleteId } }
             listVm.deleteDataset(dsToDeleteId)
             listVm.uiState.first { state -> state.datasets.none { it.id == dsToDeleteId } }
 
