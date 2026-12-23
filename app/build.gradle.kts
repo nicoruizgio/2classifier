@@ -4,6 +4,18 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
+    id("dev.detekt")
+}
+
+detekt {
+    config.setFrom(rootProject.file("config/detekt/detekt.yml"))
+    disableDefaultRuleSets = true
+}
+
+// The plain `detekt` task has no type information, so it would skip the cancellation rule and pass.
+tasks.named("detekt") {
+    enabled = false
+    dependsOn("detektDebug")
 }
 
 val localProps = Properties().apply {
@@ -89,6 +101,8 @@ android {
 }
 
 dependencies {
+    detektPlugins(project(":detekt-rules"))
+
     val composeBom = platform("androidx.compose:compose-bom:2026.02.01")
     implementation(composeBom)
     androidTestImplementation(composeBom)
