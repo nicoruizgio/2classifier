@@ -44,6 +44,8 @@ data class EvaluationDataset(
     val sourceType: EvaluationDatasetSourceType = EvaluationDatasetSourceType.CSV,
     val sessionCount: Int = 0,
     val labeledUnitCount: Int = unitCount,
+    /** Whether any Evaluation Run of this dataset has stored predictions, whatever its status. */
+    val hasResults: Boolean = false,
 ) {
     val isSessionBacked: Boolean
         get() = sourceType == EvaluationDatasetSourceType.SESSIONS

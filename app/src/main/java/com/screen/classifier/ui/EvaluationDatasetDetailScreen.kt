@@ -246,6 +246,7 @@ fun EvaluationDatasetDetailScreen(
             labeledCount = uiState.labeledUnitCount,
             scoredCount = uiState.scoredUnitCount,
             totalCount = uiState.allLabelableUnits.size,
+            unfinishedEvaluationNotice = uiState.unfinishedEvaluationNotice,
             collapsed = headerScrollState.isCollapsed,
             onToggleCollapsed = { headerScrollState.toggleCollapsed() },
             onEditCandidateLabels = onOpenEditCandidateLabelsDialog,
@@ -537,6 +538,7 @@ private fun CompactEvaluationHeader(
     labeledCount: Int,
     scoredCount: Int,
     totalCount: Int,
+    unfinishedEvaluationNotice: UnfinishedEvaluationNotice?,
     collapsed: Boolean,
     onToggleCollapsed: () -> Unit,
     onEditCandidateLabels: () -> Unit,
@@ -664,6 +666,25 @@ private fun CompactEvaluationHeader(
                             LinearProgressIndicator(
                                 progress = { dataset.progressFraction },
                                 modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+
+                    if (unfinishedEvaluationNotice != null) {
+                        Text(
+                            text = unfinishedEvaluationNotice.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (unfinishedEvaluationNotice.isError) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        if (unfinishedEvaluationNotice.earlierResultsNote != null) {
+                            Text(
+                                text = unfinishedEvaluationNotice.earlierResultsNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }

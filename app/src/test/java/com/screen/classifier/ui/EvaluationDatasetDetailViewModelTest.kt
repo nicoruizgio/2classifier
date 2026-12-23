@@ -40,6 +40,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -823,6 +824,160 @@ class EvaluationDatasetDetailViewModelTest {
             val afterLlmLaunch = vm.uiState.first { it.selectedRun?.id == newerRunId }
             assertEquals(newerRunId, afterLlmLaunch.selectedRun?.id)
         }
+    }
+
+    @Test
+    fun noticeSaysResultsAreFromAnEarlierRunWhenTheRerunNeverCreatedOne() = runBlocking {
+        withTimeout(10_000L) {
+            val datasetId = importSingleUnitDataset()
+            val runId = createScoredRun(datasetId, createdAtMillis = 1_700_000_010_000L)
+            evaluationDatasetRepository.markRunCompleted(runId, datasetId, 1)
+            val vm = createDetailViewModel(datasetId)
+            assertNull(vm.uiState.first { it.scoredUnitCount == 1 }.unfinishedEvaluationNotice)
+
+            evaluationDatasetRepository.markQueued(datasetId)
+            evaluationDatasetRepository.markFailed(datasetId, 0, "Failed to load model.")
+            assertEquals(
+                UnfinishedEvaluationNotice(
+                    message = "Latest evaluation failed: Failed to load model.",
+                    isError = true,
+                    earlierResultsNote = "The results shown are from an earlier run.",
+                ),
+                vm.uiState.first {
+                    it.dataset?.classificationStatus == EvaluationClassificationStatus.FAILED
+                }.unfinishedEvaluationNotice,
+            )
+
+            // Queueing a new evaluation removes the notice, and cancelling it brings one back.
+            evaluationDatasetRepository.markQueued(datasetId)
+            assertNull(
+                vm.uiState.first {
+                    it.dataset?.classificationStatus == EvaluationClassificationStatus.QUEUED
+                }.unfinishedEvaluationNotice,
+            )
+            evaluationDatasetRepository.markCancelled(datasetId, 0)
+            assertEquals(
+                UnfinishedEvaluationNotice(
+                    message = "Latest evaluation was cancelled.",
+                    isError = false,
+                    earlierResultsNote = "The results shown are from an earlier run.",
+                ),
+                vm.uiState.first {
+                    it.dataset?.classificationStatus == EvaluationClassificationStatus.CANCELLED
+                }.unfinishedEvaluationNotice,
+            )
+
+            val newRunId = createScoredRun(datasetId, createdAtMillis = 1_700_000_020_000L)
+            evaluationDatasetRepository.markRunCompleted(newRunId, datasetId, 1)
+            assertNull(
+                vm.uiState.first {
+                    it.dataset?.classificationStatus == EvaluationClassificationStatus.COMPLETED
+                }.unfinishedEvaluationNotice,
+            )
+        }
+    }
+
+    @Test
+    fun noticeFollowsWhetherTheSelectedRunIsTheUnfinishedOne() = runBlocking {
+        withTimeout(10_000L) {
+            val datasetId = importSingleUnitDataset()
+            val earlierRunId = createScoredRun(datasetId, createdAtMillis = 1_700_000_010_000L)
+            evaluationDatasetRepository.markRunCompleted(earlierRunId, datasetId, 1)
+            val failedRunId = createScoredRun(datasetId, createdAtMillis = 1_700_000_020_000L)
+            evaluationDatasetRepository.markRunFailed(failedRunId, datasetId, 1, "Inference failed.")
+            val vm = createDetailViewModel(datasetId)
+
+            // The partial results shown belong to the failed run itself.
+            val ownResults = vm.uiState.first { it.selectedRun?.id == failedRunId && it.scoredUnitCount == 1 }
+            assertEquals(
+                UnfinishedEvaluationNotice("Latest evaluation failed: Inference failed.", isError = true),
+                ownResults.unfinishedEvaluationNotice,
+            )
+
+            vm.selectRun(earlierRunId)
+            val pinned = vm.uiState.first {
+                it.selectedRun?.id == earlierRunId && it.unfinishedEvaluationNotice?.earlierResultsNote != null
+            }
+            assertEquals(
+                "The results shown are from an earlier run.",
+                pinned.unfinishedEvaluationNotice?.earlierResultsNote,
+            )
+
+            // Deleting the failed run leaves the completed one as the latest evaluation.
+            vm.deleteRun(failedRunId)
+            assertNull(vm.uiState.first { it.runs.size == 1 && it.dataset?.classificationStatus == EvaluationClassificationStatus.COMPLETED }.unfinishedEvaluationNotice)
+        }
+    }
+
+    @Test
+    fun noticeTreatsAnEarlierUnfinishedRunAsEarlierWhenTheRerunNeverStarted() = runBlocking {
+        withTimeout(10_000L) {
+            val datasetId = importSingleUnitDataset()
+            val runId = createScoredRun(datasetId, createdAtMillis = 1_700_000_010_000L)
+            evaluationDatasetRepository.markRunCancelled(runId, datasetId, 1)
+            evaluationDatasetRepository.markQueued(datasetId)
+            evaluationDatasetRepository.markCancelled(datasetId, 0)
+
+            val state = createDetailViewModel(datasetId).uiState.first { it.scoredUnitCount == 1 }
+            assertEquals(
+                "The results shown are from an earlier run.",
+                state.unfinishedEvaluationNotice?.earlierResultsNote,
+            )
+        }
+    }
+
+    @Test
+    fun noticeDoesNotMentionResultsWhenNoneAreShown() = runBlocking {
+        withTimeout(10_000L) {
+            val datasetId = importSingleUnitDataset()
+            evaluationDatasetRepository.markQueued(datasetId)
+            evaluationDatasetRepository.markFailed(datasetId, 0, " ")
+            val vm = createDetailViewModel(datasetId)
+            assertEquals(
+                UnfinishedEvaluationNotice("Latest evaluation failed.", isError = true),
+                vm.uiState.first { it.allLabelableUnits.size == 1 }.unfinishedEvaluationNotice,
+            )
+
+            // An earlier run without results has nothing to show either.
+            val emptyRunId = evaluationDatasetRepository.beginClassificationRun(datasetId)
+            evaluationDatasetRepository.markRunFailed(emptyRunId, datasetId, 0, "Inference failed.")
+            evaluationDatasetRepository.markQueued(datasetId)
+            evaluationDatasetRepository.markCancelled(datasetId, 0)
+            assertEquals(
+                UnfinishedEvaluationNotice("Latest evaluation was cancelled.", isError = false),
+                vm.uiState.first {
+                    it.runs.size == 1 &&
+                        it.dataset?.classificationStatus == EvaluationClassificationStatus.CANCELLED
+                }.unfinishedEvaluationNotice,
+            )
+        }
+    }
+
+    private suspend fun importSingleUnitDataset(): Long = evaluationDatasetRepository.importDataset(
+        name = "Notice Benchmark",
+        sourceFileName = "notice.csv",
+        parsed = ParsedEvaluationDataset(
+            units = listOf(ParsedEvaluationUnit(0, "Parliament votes on budget", listOf("politics"))),
+            candidateLabels = listOf("politics"),
+        ),
+    )
+
+    private suspend fun createScoredRun(datasetId: Long, createdAtMillis: Long): Long {
+        val runId = evaluationDatasetRepository.createOnnxRun(
+            datasetId = datasetId,
+            candidateLabels = listOf("politics"),
+            hypothesisTemplate = "This text is about {}.",
+            totalUnits = 1,
+            createdAtMillis = createdAtMillis,
+        )
+        evaluationDatasetRepository.recordRunUnitScores(
+            runId = runId,
+            datasetId = datasetId,
+            unitId = evaluationDatasetRepository.getUnits(datasetId).single().id,
+            scores = listOf(LabelScore("politics", 0.9f)),
+            processedUnits = 1,
+        )
+        return runId
     }
 
     private fun createDetailViewModel(datasetId: Long): EvaluationDatasetDetailViewModel =

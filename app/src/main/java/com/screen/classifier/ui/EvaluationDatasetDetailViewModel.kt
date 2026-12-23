@@ -133,6 +133,7 @@ data class EvaluationDatasetDetailUiState(
     val selectedPromptId: Long? = null,
     val runs: List<EvaluationRun> = emptyList(),
     val selectedRun: EvaluationRun? = null,
+    val unfinishedEvaluationNotice: UnfinishedEvaluationNotice? = null,
     val confidenceThreshold: Float = EvaluationMetricsCalculator.DEFAULT_THRESHOLD,
     val summary: EvaluationSummaryMetrics? = null,
     val unitOutcomes: List<EvaluationUnitOutcome> = emptyList(),
@@ -497,6 +498,13 @@ class EvaluationDatasetDetailViewModel(
             selectedPromptId = resolvedPromptId,
             runs = runs,
             selectedRun = selectedRun,
+            unfinishedEvaluationNotice = dataset?.let {
+                unfinishedEvaluationNotice(
+                    dataset = it,
+                    latestRun = runs.firstOrNull(),
+                    shownRun = selectedRun?.takeIf { scoredUnitCount > 0 },
+                )
+            },
             confidenceThreshold = ui.confidenceThreshold,
             summary = computed?.summary,
             unitOutcomes = unitOutcomes,

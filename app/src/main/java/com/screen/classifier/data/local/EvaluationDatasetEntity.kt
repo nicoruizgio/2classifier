@@ -62,6 +62,8 @@ data class EvaluationDatasetWithUnitCount(
     val labeledUnitCount: Int,
     @ColumnInfo(name = "session_count")
     val sessionCount: Int,
+    @ColumnInfo(name = "has_results")
+    val hasResults: Boolean,
 ) {
     fun toDomain(): EvaluationDataset = EvaluationDataset(
         id = id,
@@ -78,6 +80,7 @@ data class EvaluationDatasetWithUnitCount(
         sourceType = EvaluationDatasetSourceType.fromStorageValue(sourceType),
         sessionCount = sessionCount,
         labeledUnitCount = labeledUnitCount,
+        hasResults = hasResults,
     )
 }
 

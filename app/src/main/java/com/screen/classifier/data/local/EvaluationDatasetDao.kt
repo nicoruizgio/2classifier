@@ -78,7 +78,12 @@ interface EvaluationDatasetDao {
                    ELSE
                        (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id AND u.is_labeled = 1)
                END AS labeled_unit_count,
-               (SELECT COUNT(*) FROM evaluation_dataset_sessions eds WHERE eds.dataset_id = d.id) AS session_count
+               (SELECT COUNT(*) FROM evaluation_dataset_sessions eds WHERE eds.dataset_id = d.id) AS session_count,
+               (EXISTS (SELECT 1 FROM evaluation_scores s WHERE s.dataset_id = d.id)
+                OR EXISTS (SELECT 1 FROM evaluation_content_unit_scores cs WHERE cs.dataset_id = d.id)
+                OR EXISTS (SELECT 1 FROM evaluation_llm_predictions p WHERE p.dataset_id = d.id)
+                OR EXISTS (SELECT 1 FROM evaluation_content_unit_llm_predictions cp WHERE cp.dataset_id = d.id)
+               ) AS has_results
         FROM evaluation_datasets d
         ORDER BY d.imported_at_millis DESC, d.id DESC
         """,
@@ -105,7 +110,12 @@ interface EvaluationDatasetDao {
                    ELSE
                        (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id AND u.is_labeled = 1)
                END AS labeled_unit_count,
-               (SELECT COUNT(*) FROM evaluation_dataset_sessions eds WHERE eds.dataset_id = d.id) AS session_count
+               (SELECT COUNT(*) FROM evaluation_dataset_sessions eds WHERE eds.dataset_id = d.id) AS session_count,
+               (EXISTS (SELECT 1 FROM evaluation_scores s WHERE s.dataset_id = d.id)
+                OR EXISTS (SELECT 1 FROM evaluation_content_unit_scores cs WHERE cs.dataset_id = d.id)
+                OR EXISTS (SELECT 1 FROM evaluation_llm_predictions p WHERE p.dataset_id = d.id)
+                OR EXISTS (SELECT 1 FROM evaluation_content_unit_llm_predictions cp WHERE cp.dataset_id = d.id)
+               ) AS has_results
         FROM evaluation_datasets d
         WHERE d.id = :datasetId
         LIMIT 1
@@ -133,7 +143,12 @@ interface EvaluationDatasetDao {
                    ELSE
                        (SELECT COUNT(*) FROM evaluation_units u WHERE u.dataset_id = d.id AND u.is_labeled = 1)
                END AS labeled_unit_count,
-               (SELECT COUNT(*) FROM evaluation_dataset_sessions eds WHERE eds.dataset_id = d.id) AS session_count
+               (SELECT COUNT(*) FROM evaluation_dataset_sessions eds WHERE eds.dataset_id = d.id) AS session_count,
+               (EXISTS (SELECT 1 FROM evaluation_scores s WHERE s.dataset_id = d.id)
+                OR EXISTS (SELECT 1 FROM evaluation_content_unit_scores cs WHERE cs.dataset_id = d.id)
+                OR EXISTS (SELECT 1 FROM evaluation_llm_predictions p WHERE p.dataset_id = d.id)
+                OR EXISTS (SELECT 1 FROM evaluation_content_unit_llm_predictions cp WHERE cp.dataset_id = d.id)
+               ) AS has_results
         FROM evaluation_datasets d
         WHERE d.id = :datasetId
         LIMIT 1
