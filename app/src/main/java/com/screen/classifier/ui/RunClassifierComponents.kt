@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.screen.classifier.domain.ClassProbability
 import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.ClassifierBackendType
 import com.screen.classifier.domain.LlmParseStatus
@@ -298,6 +299,34 @@ internal fun RunEvaluationClassifierDialog(
     )
 }
 
+/** All class probabilities of one unit, with the predicted class in bold. Shows nothing when there are none. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ClassProbabilityList(
+    classProbabilities: List<ClassProbability>,
+    predictedCode: String?,
+    modifier: Modifier = Modifier,
+) {
+    if (classProbabilities.isEmpty()) return
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = "Class probabilities",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            classProbabilities.forEach { entry ->
+                Text(
+                    text = "${entry.label}: ${SessionFormatters.formatProbability(entry.probability)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = if (entry.code == predictedCode) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LlmPredictionDetailBlock(
@@ -306,6 +335,7 @@ internal fun LlmPredictionDetailBlock(
     parseStatus: LlmParseStatus,
     rawOutput: String?,
     modifier: Modifier = Modifier,
+    classProbabilities: List<ClassProbability> = emptyList(),
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -329,13 +359,8 @@ internal fun LlmPredictionDetailBlock(
                 shape = MaterialTheme.shapes.small,
             ) {
                 val labelText = when {
-                    parseStatus == LlmParseStatus.VALID && !predictedLabel.isNullOrBlank() -> {
-                        if (!predictedCode.isNullOrBlank()) {
-                            "$predictedLabel (code: $predictedCode)"
-                        } else {
-                            predictedLabel
-                        }
-                    }
+                    parseStatus == LlmParseStatus.VALID && !predictedLabel.isNullOrBlank() ->
+                        SessionFormatters.formatPrediction(predictedLabel, predictedCode, classProbabilities)
                     parseStatus == LlmParseStatus.INVALID_OUTPUT -> "Invalid output"
                     else -> "Inference error"
                 }
@@ -360,6 +385,8 @@ internal fun LlmPredictionDetailBlock(
                 )
             }
         }
+
+        ClassProbabilityList(classProbabilities, predictedCode)
 
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),

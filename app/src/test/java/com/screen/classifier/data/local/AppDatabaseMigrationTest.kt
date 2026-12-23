@@ -3,6 +3,9 @@ package com.screen.classifier.data.local
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.screen.classifier.classification.ClassifierConfiguration
 import com.screen.classifier.classification.insertCompletedRun
@@ -18,8 +21,10 @@ import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
 import com.screen.classifier.domain.ClassifierBackendType
+import com.screen.classifier.domain.ContentUnitLlmPrediction
 import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.EvaluationDatasetSourceType
+import com.screen.classifier.domain.EvaluationLlmPrediction
 import com.screen.classifier.domain.LlmParseStatus
 import com.screen.classifier.domain.SessionClassificationStatus
 import com.screen.classifier.session.SessionRunStore
@@ -231,15 +236,9 @@ class AppDatabaseMigrationTest {
             )
         }
 
-        // Open through Room with MIGRATION_5_6..MIGRATION_9_10 (no destructive fallback)
+        // Open through Room with every migration (no destructive fallback)
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(
-                AppDatabase.MIGRATION_5_6,
-                AppDatabase.MIGRATION_6_7,
-                AppDatabase.MIGRATION_7_8,
-                AppDatabase.MIGRATION_8_9,
-                AppDatabase.MIGRATION_9_10,
-            )
+            .addMigrations(*AppDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         migratedDb = db
@@ -492,12 +491,7 @@ class AppDatabaseMigrationTest {
         }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(
-                AppDatabase.MIGRATION_6_7,
-                AppDatabase.MIGRATION_7_8,
-                AppDatabase.MIGRATION_8_9,
-                AppDatabase.MIGRATION_9_10,
-            )
+            .addMigrations(*AppDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         migratedDb = db
@@ -728,11 +722,7 @@ class AppDatabaseMigrationTest {
         }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(
-                AppDatabase.MIGRATION_7_8,
-                AppDatabase.MIGRATION_8_9,
-                AppDatabase.MIGRATION_9_10,
-            )
+            .addMigrations(*AppDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         migratedDb = db
@@ -1047,7 +1037,7 @@ class AppDatabaseMigrationTest {
         }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
+            .addMigrations(*AppDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         migratedDb = db
@@ -1425,7 +1415,7 @@ class AppDatabaseMigrationTest {
         }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_9_10)
+            .addMigrations(*AppDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         migratedDb = db
@@ -1487,5 +1477,135 @@ class AppDatabaseMigrationTest {
         // Deleting Session cascades LLM runs and predictions cleanly
         sessionRepo.deleteSession(1L)
         assertTrue(sessionClassificationRepo.getLlmPredictionsForRun(llmRunId).isEmpty())
+    }
+
+    @Test
+    fun migratesFromEveryEarlierVersionToTheCurrentOneKeepingAllData() = runTest {
+        val latest = AppDatabase.ALL_MIGRATIONS.last().endVersion
+        assertEquals((1 until latest).toList(), AppDatabase.ALL_MIGRATIONS.map { it.startVersion })
+
+        for (version in 1 until latest) {
+            val name = "from_v${version}_$dbName"
+            createDatabaseWithDataAt(version, name)
+            val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
+                .addMigrations(*AppDatabase.ALL_MIGRATIONS)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                assertDataKept(version, db)
+            } finally {
+                db.close()
+                context.deleteDatabase(name)
+            }
+        }
+    }
+
+    /**
+     * Creates version 1 and upgrades it to [version] with the app's own migrations, adding rows to each
+     * table in the version that introduced it. So the rows go through every later step.
+     */
+    private fun createDatabaseWithDataAt(version: Int, name: String) {
+        val callback = object : SupportSQLiteOpenHelper.Callback(version) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE `sessions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`started_at_millis` INTEGER NOT NULL, `ended_at_millis` INTEGER)",
+                )
+                rowsAddedIn(1).forEach(db::execSQL)
+                AppDatabase.ALL_MIGRATIONS.filter { it.endVersion <= version }.forEach { step ->
+                    step.migrate(db)
+                    rowsAddedIn(step.endVersion).forEach(db::execSQL)
+                }
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context).name(name).callback(callback).build(),
+        ).use { it.writableDatabase }
+    }
+
+    private fun rowsAddedIn(version: Int): List<String> = when (version) {
+        1 -> listOf("INSERT INTO sessions (id, started_at_millis, ended_at_millis) VALUES (1, 100, 200)")
+        2 -> listOf(
+            "INSERT INTO content_units (id, session_id, content_type, text, author_handle, is_sponsored, " +
+                "captured_at_millis) VALUES (10, 1, 'REEL', 'Election debate', 'news', 0, 150)",
+        )
+        3 -> listOf(
+            "INSERT INTO evaluation_datasets (id, name, source_file_name, imported_at_millis, candidate_labels, " +
+                "hypothesis_template, classification_status, classified_unit_count) " +
+                "VALUES (100, 'CSV set', 'set.csv', 300, 'politics', 'About {}.', 'NOT_CLASSIFIED', 0)",
+            "INSERT INTO evaluation_units (id, dataset_id, row_index, text, ground_truth_labels) " +
+                "VALUES (200, 100, 0, 'CSV row', 'politics')",
+        )
+        9 -> listOf(
+            "INSERT INTO evaluation_runs (id, dataset_id, backend_type, model_name, candidate_labels, " +
+                "prompt_classes_encoded, status, processed_units, total_units, created_at_millis) " +
+                "VALUES (300, 100, 'LOCAL_LLM', 'Qwen3.gguf', '', '', 'COMPLETED', 1, 1, 400)",
+            "INSERT INTO evaluation_llm_predictions (id, run_id, dataset_id, unit_id, predicted_code, " +
+                "predicted_label, raw_output, parse_status, scored_at_millis) " +
+                "VALUES (400, 300, 100, 200, '1', 'political', ' 1', 'VALID', 500)",
+            "INSERT INTO evaluation_content_unit_llm_predictions (id, run_id, dataset_id, content_unit_id, " +
+                "predicted_code, predicted_label, raw_output, parse_status, scored_at_millis) " +
+                "VALUES (500, 300, 100, 10, NULL, NULL, 'unsure', 'INVALID_OUTPUT', 600)",
+        )
+        10 -> listOf(
+            "INSERT INTO session_classification_runs (id, session_id, model_name, hypothesis_template, labels, " +
+                "status, processed_units, total_units, created_at_millis, backend_type) " +
+                "VALUES (600, 1, 'Qwen3.gguf', '', 'political', 'COMPLETED', 1, 1, 700, 'LOCAL_LLM')",
+            "INSERT INTO content_unit_llm_predictions (id, run_id, session_id, content_unit_id, predicted_code, " +
+                "predicted_label, raw_output, parse_status, scored_at_millis) " +
+                "VALUES (700, 600, 1, 10, '2', 'non-political', '2', 'VALID', 800)",
+        )
+        else -> emptyList()
+    }
+
+    private suspend fun assertDataKept(version: Int, db: AppDatabase) {
+        val from = "from version $version"
+        val evaluationRepository = EvaluationDatasetRepository(db.evaluationDatasetDao())
+        val sessionRuns = SessionClassificationRepository(db.sessionClassificationDao())
+
+        assertEquals(from, listOf(1L), SessionRepository(db.sessionDao()).getAllSessions().map { it.id })
+        assertEquals(
+            from,
+            if (version >= 2) listOf("Election debate") else emptyList(),
+            ContentUnitRepository(db.contentUnitDao()).getContentUnitsForSession(1L).map { it.text },
+        )
+        assertEquals(
+            from,
+            if (version >= 3) listOf("CSV row") else emptyList(),
+            evaluationRepository.getUnits(100L).map { it.text },
+        )
+        assertEquals(
+            from,
+            if (version >= 9) {
+                listOf(EvaluationLlmPrediction(400, 300, 100, 200, "1", "political", " 1", LlmParseStatus.VALID, 500))
+            } else {
+                emptyList()
+            },
+            evaluationRepository.getLlmPredictionsForRun(300L),
+        )
+        assertEquals(
+            from,
+            if (version >= 9) {
+                listOf(
+                    EvaluationLlmPrediction(500, 300, 100, 10, null, null, "unsure", LlmParseStatus.INVALID_OUTPUT, 600),
+                )
+            } else {
+                emptyList()
+            },
+            evaluationRepository.getSessionLlmPredictionsForRun(300L),
+        )
+        assertEquals(
+            from,
+            if (version >= 10) {
+                listOf(
+                    ContentUnitLlmPrediction(700, 600, 1, 10, "2", "non-political", "2", LlmParseStatus.VALID, 800),
+                )
+            } else {
+                emptyList()
+            },
+            sessionRuns.getLlmPredictionsForRun(600L),
+        )
     }
 }

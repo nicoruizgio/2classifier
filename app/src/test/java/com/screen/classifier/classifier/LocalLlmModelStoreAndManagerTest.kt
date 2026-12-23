@@ -79,6 +79,7 @@ class LocalLlmModelStoreAndManagerTest {
         var lastOptions: LocalLlmGenerationOptions? = null
 
         val fakeEngine = object : LocalLlmEngine {
+            override val kind = LocalLlmModelKind.GENERATIVE
             override val modelName: String = "Qwen3-1.7B-Q4_K_M.gguf"
             override val contextSize: Int = 2048
 
@@ -96,6 +97,9 @@ class LocalLlmModelStoreAndManagerTest {
                     reusedPrefixTokens = 12,
                 )
             }
+
+            override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+                error("Not used")
 
             override fun close() {
                 closedCount += 1
@@ -133,7 +137,7 @@ class LocalLlmModelStoreAndManagerTest {
         assertEquals("Parliament passed the budget bill.", lastInput?.unitSuffix)
         assertEquals("root ::= \"1\" | \"2\"", lastGrammar)
         assertEquals(0.0f, lastOptions?.temperature)
-        assertEquals(LocalLlmStatus.Loaded("Qwen3-1.7B-Q4_K_M.gguf", 2048), manager.status.value)
+        assertEquals(LocalLlmStatus.Loaded("Qwen3-1.7B-Q4_K_M.gguf", 2048, LocalLlmModelKind.GENERATIVE), manager.status.value)
 
         // Explicit unload closes engine and returns to ReadyToLoad.
         manager.unloadModel()
@@ -156,6 +160,7 @@ class LocalLlmModelStoreAndManagerTest {
                     throw IllegalStateException("Corrupt GGUF header")
                 }
                 object : LocalLlmEngine {
+                    override val kind = LocalLlmModelKind.GENERATIVE
                     override val modelName: String = file.name
                     override val contextSize: Int = ctxSize
                     override suspend fun generate(
@@ -163,6 +168,9 @@ class LocalLlmModelStoreAndManagerTest {
                         gbnfGrammar: String?,
                         options: LocalLlmGenerationOptions,
                     ): LocalLlmGenerationResult = LocalLlmGenerationResult.Success("2")
+
+                    override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+                        error("Not used")
 
                     override fun close() {
                         closedCount += 1
@@ -201,6 +209,7 @@ class LocalLlmModelStoreAndManagerTest {
                     throw CancellationException("Load cancelled")
                 }
                 object : LocalLlmEngine {
+                    override val kind = LocalLlmModelKind.GENERATIVE
                     override val modelName: String = file.name
                     override val contextSize: Int = ctxSize
                     override suspend fun generate(
@@ -208,6 +217,9 @@ class LocalLlmModelStoreAndManagerTest {
                         gbnfGrammar: String?,
                         options: LocalLlmGenerationOptions,
                     ): LocalLlmGenerationResult = throw CancellationException("Generate cancelled")
+
+                    override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+                        error("Not used")
 
                     override fun close() = Unit
                 }
@@ -247,6 +259,7 @@ class LocalLlmModelStoreAndManagerTest {
                 whileLoading()
                 loadedCount++
                 object : LocalLlmEngine {
+                    override val kind = LocalLlmModelKind.GENERATIVE
                     override val modelName: String = file.name
                     override val contextSize: Int = ctxSize
                     override suspend fun generate(
@@ -254,6 +267,9 @@ class LocalLlmModelStoreAndManagerTest {
                         gbnfGrammar: String?,
                         options: LocalLlmGenerationOptions,
                     ): LocalLlmGenerationResult = error("Not used")
+
+                    override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+                        error("Not used")
 
                     override fun close() {
                         closedCount++

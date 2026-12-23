@@ -5,8 +5,9 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.screen.classifier.ClassifierApplication
-import com.screen.classifier.classifier.LocalLlmGenerateFn
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
+import com.screen.classifier.classifier.LocalLlmInference
+import com.screen.classifier.classifier.LocalLlmModelKind
 import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.ZeroShotClassifyFn
 import com.screen.classifier.coroutines.ActiveWork
@@ -20,7 +21,7 @@ data class EvaluationWorkerDependencies(
     val repository: EvaluationDatasetRepository,
     val classifyUnit: ZeroShotClassifyFn,
     val promptRepository: ClassificationPromptRepository? = null,
-    val generateLlm: LocalLlmGenerateFn? = null,
+    val localLlm: LocalLlmInference? = null,
     val llmContextSize: Int = LocalLlmGenerationOptions.DEFAULT_CONTEXT_SIZE,
     val prepareLlm: (suspend () -> Result<LocalLlmStatus.Loaded>)? = null,
     val clock: Clock = SystemClock,
@@ -102,6 +103,7 @@ class EvaluationClassificationWorker(
                     ?.takeIf { it.isNotEmpty() }
                     ?: EvaluationDatasetRepository.DEFAULT_LLM_MODEL_NAME
                 var effectiveContextSize = deps.llmContextSize
+                var modelKind = LocalLlmModelKind.GENERATIVE
 
                 val prepareLlm = deps.prepareLlm
                 if (prepareLlm != null) {
@@ -119,12 +121,14 @@ class EvaluationClassificationWorker(
                     }
                     effectiveModelName = loaded.modelName.ifBlank { effectiveModelName }
                     effectiveContextSize = loaded.contextSize
+                    modelKind = loaded.kind
                 }
 
                 val runner = EvaluationClassificationRunner(
                     repository = deps.repository,
                     classifyUnit = deps.classifyUnit,
-                    generateLlm = deps.generateLlm,
+                    localLlm = deps.localLlm,
+                    llmKind = modelKind,
                     llmContextSize = effectiveContextSize,
                     clock = deps.clock,
                 )
@@ -199,13 +203,7 @@ class EvaluationClassificationWorker(
                     )
                 },
                 promptRepository = app.classificationPromptRepository,
-                generateLlm = { input, grammar, options ->
-                    app.localLlmManager.generate(
-                        input = input,
-                        gbnfGrammar = grammar,
-                        options = options,
-                    )
-                },
+                localLlm = app.localLlmManager,
                 prepareLlm = { app.localLlmManager.ensureModelLoaded() },
             )
         }

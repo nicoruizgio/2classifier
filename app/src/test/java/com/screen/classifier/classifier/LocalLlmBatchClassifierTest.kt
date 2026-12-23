@@ -21,7 +21,7 @@ class LocalLlmBatchClassifierTest {
         val capturedInputs = mutableListOf<LocalLlmPromptInput>()
         val capturedGrammars = mutableListOf<String?>()
 
-        val generate: LocalLlmGenerateFn = { input, grammar, _ ->
+        val model = generativeLlm { input, grammar, _ ->
             capturedInputs += input
             capturedGrammars += grammar
             if (input.unitSuffix.contains("Parliament")) {
@@ -35,13 +35,15 @@ class LocalLlmBatchClassifierTest {
             instructions = "Classify Instagram posts.",
             classes = binaryClasses,
             contentUnitText = "Parliament votes on new budget.",
-            generate = generate,
+            model = model,
+            kind = LocalLlmModelKind.GENERATIVE,
         )
         val second = LocalLlmBatchClassifier.classifyUnit(
             instructions = "Classify Instagram posts.",
             classes = binaryClasses,
             contentUnitText = "Homemade pasta recipe.",
-            generate = generate,
+            model = model,
+            kind = LocalLlmModelKind.GENERATIVE,
         )
 
         assertEquals(LlmParseStatus.VALID, first.parseStatus)
@@ -76,7 +78,8 @@ class LocalLlmBatchClassifierTest {
                 maxTokens = 16,
                 contextSize = 256,
             ),
-            generate = { input, _, _ ->
+            kind = LocalLlmModelKind.GENERATIVE,
+            model = generativeLlm { input, _, _ ->
                 capturedInput = input
                 LocalLlmGenerationResult.Success(rawOutput = "2")
             },
@@ -97,7 +100,8 @@ class LocalLlmBatchClassifierTest {
             instructions = "Classify posts.",
             classes = binaryClasses,
             contentUnitText = "Ambiguous text",
-            generate = { _, _, _ -> LocalLlmGenerationResult.Success(rawOutput = "maybe") },
+            kind = LocalLlmModelKind.GENERATIVE,
+            model = generativeLlm { _, _, _ -> LocalLlmGenerationResult.Success(rawOutput = "maybe") },
         )
         assertEquals(LlmParseStatus.INVALID_OUTPUT, invalid.parseStatus)
         assertNull(invalid.predictedCode)
@@ -108,7 +112,8 @@ class LocalLlmBatchClassifierTest {
             instructions = "Classify posts.",
             classes = binaryClasses,
             contentUnitText = "Error text",
-            generate = { _, _, _ -> LocalLlmGenerationResult.Failure("llama_decode failed (-1)") },
+            kind = LocalLlmModelKind.GENERATIVE,
+            model = generativeLlm { _, _, _ -> LocalLlmGenerationResult.Failure("llama_decode failed (-1)") },
         )
         assertEquals(LlmParseStatus.INFERENCE_ERROR, failure.parseStatus)
         assertNull(failure.predictedCode)
@@ -119,7 +124,8 @@ class LocalLlmBatchClassifierTest {
             instructions = "Classify posts.",
             classes = binaryClasses,
             contentUnitText = "Crash text",
-            generate = { _, _, _ -> throw IllegalStateException("JNI fault") },
+            kind = LocalLlmModelKind.GENERATIVE,
+            model = generativeLlm { _, _, _ -> throw IllegalStateException("JNI fault") },
         )
         assertEquals(LlmParseStatus.INFERENCE_ERROR, thrown.parseStatus)
         assertNull(thrown.predictedCode)
@@ -135,7 +141,8 @@ class LocalLlmBatchClassifierTest {
                 instructions = "Classify posts.",
                 classes = binaryClasses,
                 contentUnitText = "Cancel me",
-                generate = { _, _, _ -> throw CancellationException("cancelled") },
+                kind = LocalLlmModelKind.GENERATIVE,
+                model = generativeLlm { _, _, _ -> throw CancellationException("cancelled") },
             )
         } catch (_: CancellationException) {
             caught = true

@@ -42,6 +42,7 @@ add_subdirectory("${LLAMA_CPP_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/llama.cpp")
 
 add_library(llama_classifier_jni SHARED
     llama_classifier_jni.cpp
+    decision.cpp
 )
 
 target_include_directories(llama_classifier_jni PRIVATE

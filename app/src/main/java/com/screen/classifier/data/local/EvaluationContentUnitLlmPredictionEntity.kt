@@ -56,6 +56,9 @@ data class EvaluationContentUnitLlmPredictionEntity(
     val parseStatus: String,
     @ColumnInfo(name = "scored_at_millis")
     val scoredAtMillis: Long,
+    /** Written by [ClassProbabilityListCodec]. Null when the model gave no probabilities. */
+    @ColumnInfo(name = "class_probabilities")
+    val classProbabilities: String? = null,
 ) {
     fun toDomain(): EvaluationLlmPrediction = EvaluationLlmPrediction(
         id = id,
@@ -67,5 +70,6 @@ data class EvaluationContentUnitLlmPredictionEntity(
         rawOutput = rawOutput,
         parseStatus = LlmParseStatus.fromStorageValue(parseStatus),
         scoredAtMillis = scoredAtMillis,
+        classProbabilities = ClassProbabilityListCodec.decode(classProbabilities),
     )
 }

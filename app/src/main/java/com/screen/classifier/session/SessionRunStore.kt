@@ -6,6 +6,7 @@ import com.screen.classifier.classification.ClassifierConfiguration
 import com.screen.classifier.classification.StoredClassificationRun
 import com.screen.classifier.classification.UnitResult
 import com.screen.classifier.data.ContentUnitRepository
+import com.screen.classifier.data.local.ClassProbabilityListCodec
 import com.screen.classifier.data.local.ContentUnitLlmPredictionEntity
 import com.screen.classifier.data.local.ContentUnitScoreEntity
 import com.screen.classifier.data.local.LabelListCodec
@@ -115,6 +116,7 @@ class SessionRunStore(
                     rawOutput = result.classification.rawOutput,
                     parseStatus = result.classification.parseStatus.name,
                     scoredAtMillis = now,
+                    classProbabilities = ClassProbabilityListCodec.encode(result.classification.classProbabilities),
                 ),
             )
         }

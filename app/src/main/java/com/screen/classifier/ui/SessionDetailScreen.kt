@@ -828,6 +828,7 @@ private fun ContentUnitCard(
                         predictedCode = llmPrediction.predictedCode,
                         parseStatus = llmPrediction.parseStatus,
                         rawOutput = llmPrediction.rawOutput,
+                        classProbabilities = llmPrediction.classProbabilities,
                     )
                 } else {
                     FlowRow(

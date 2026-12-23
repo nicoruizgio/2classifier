@@ -14,6 +14,7 @@
 #include <sched.h>
 #endif
 
+#include "decision.h"
 #include "ggml-backend.h"
 #include "llama.h"
 
@@ -33,6 +34,7 @@ namespace {
 constexpr int32_t kBatchSize = 512;
 
 std::mutex g_backend_mutex;
+bool g_backend_ready = false;
 
 // Path of the loaded library that contains `address`, or empty when unknown.
 std::string library_path_of(const void *address) {
@@ -47,13 +49,14 @@ std::string library_path_of(const void *address) {
 // on Android is the app's native library directory. False when there is none that can run.
 bool ensure_backend_initialized() {
     const std::lock_guard<std::mutex> lock(g_backend_mutex);
-    if (ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU) != nullptr) {
+    if (g_backend_ready) {
         return true;
     }
 
     const std::string library = library_path_of(&g_backend_mutex);
     const std::string directory = library.substr(0, library.find_last_of('/') + 1);
-    if (!directory.empty()) {
+    // A static build for a development computer has its CPU backend already.
+    if (ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU) == nullptr && !directory.empty()) {
         ggml_backend_load_all_from_path(directory.c_str());
     }
     ggml_backend_dev_t cpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
@@ -64,6 +67,7 @@ bool ensure_backend_initialized() {
 
     llama_backend_init();
     LOGI("CPU backend: %s", library_path_of(ggml_backend_dev_backend_reg(cpu)).c_str());
+    g_backend_ready = true;
     return true;
 }
 
@@ -75,7 +79,7 @@ struct LlamaSession {
     std::vector<llama_token> cached_prefix_tokens;
     int32_t last_reused_prefix_tokens = 0;
     std::string last_error;
-    // Set from another thread to stop a running nativeGenerate.
+    // Set from another thread to stop a running nativeGenerate or nativeDecide.
     std::atomic<bool> abort_requested{false};
 };
 
@@ -93,6 +97,12 @@ std::string jstring_to_utf8(JNIEnv *env, jstring jstr) {
     }
     std::string result(chars);
     env->ReleaseStringUTFChars(jstr, chars);
+    return result;
+}
+
+std::string bytes_to_string(JNIEnv *env, jbyteArray bytes) {
+    std::string result(static_cast<size_t>(env->GetArrayLength(bytes)), '\0');
+    env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(result.size()), reinterpret_cast<jbyte *>(result.data()));
     return result;
 }
 
@@ -218,6 +228,16 @@ bool is_output_complete(llama_sampler *grammar_sampler, const llama_vocab *vocab
 
 extern "C" {
 
+JNIEXPORT jstring JNICALL
+Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeReadDecisionType(
+    JNIEnv *env,
+    jobject /* thiz */,
+    jstring model_path_jstr
+) {
+    const std::string type = read_decision_type(jstring_to_utf8(env, model_path_jstr));
+    return type.empty() ? nullptr : env->NewStringUTF(type.c_str());
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeLoadModel(
     JNIEnv *env,
@@ -251,6 +271,9 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeLoadModel(
     llama_context_params ctx_params = llama_context_default_params();
     ctx_params.n_ctx = static_cast<uint32_t>(std::max<int32_t>(context_size, 128));
     ctx_params.n_batch = static_cast<uint32_t>(kBatchSize);
+    if (is_decision_model(model)) {
+        configure_decision_context(ctx_params);
+    }
     ctx_params.n_threads = std::max<int32_t>(threads, 1);
     ctx_params.n_threads_batch = std::max<int32_t>(threads, 1);
 
@@ -503,6 +526,39 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
     llama_sampler_free(sampler);
 
     return env->NewStringUTF(generated.c_str());
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeDecide(
+    JNIEnv *env,
+    jobject /* thiz */,
+    jlong handle,
+    jbyteArray prompt_utf8,
+    jobjectArray options_utf8
+) {
+    if (handle == 0) {
+        return nullptr;
+    }
+    auto *session = reinterpret_cast<LlamaSession *>(handle);
+    session->last_error.clear();
+
+    std::vector<std::string> options;
+    for (jsize i = 0; i < env->GetArrayLength(options_utf8); ++i) {
+        auto option = static_cast<jbyteArray>(env->GetObjectArrayElement(options_utf8, i));
+        options.push_back(bytes_to_string(env, option));
+        env->DeleteLocalRef(option);
+    }
+
+    std::vector<float> probabilities;
+    if (!decide(session->ctx, bytes_to_string(env, prompt_utf8), options, probabilities, session->last_error)) {
+        return nullptr;
+    }
+    const auto count = static_cast<jsize>(probabilities.size());
+    jfloatArray result = env->NewFloatArray(count);
+    if (result != nullptr) {
+        env->SetFloatArrayRegion(result, 0, count, probabilities.data());
+    }
+    return result;
 }
 
 JNIEXPORT void JNICALL
