@@ -32,6 +32,18 @@ _Avoid_: Test set, CSV, ground truth file
 A reusable researcher-defined configuration for local LLM classification, consisting of prompt instructions and a mutually exclusive mapping of class labels to output codes (for example, `political: 1, non-political: 2`).
 _Avoid_: Codebook, prompt template, prompt profile
 
+**Decision Model**:
+A local LLM, such as d1-2B, that classifies by scoring every class of a **Classification Prompt**, giving a **Class Probability** for each.
+_Avoid_: Scoring model, classifier model
+
+**Generative Model**:
+A local LLM, such as Qwen3, that classifies by writing an output code of a **Classification Prompt**. It gives no **Class Probabilities**.
+_Avoid_: Chat model, text model
+
+**Class Probability**:
+The probability a **Decision Model** gives to one class for one text.
+_Avoid_: Confidence, certainty
+
 **Classification Run**:
 A single execution of a classifier (either ONNX zero-shot or local LLM with a **Classification Prompt**) over the units of a **Session** or an **Evaluation Dataset**. It exists from the moment the researcher requests it, and its classifier configuration is fixed from then on.
 _Avoid_: Job, classification job, session run
