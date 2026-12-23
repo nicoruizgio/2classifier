@@ -43,6 +43,7 @@ import java.io.File
 @Config(sdk = [35])
 class SessionBackedEvaluationDatasetsTest {
 
+    private val viewModels = TestViewModels()
     private lateinit var database: AppDatabase
     private lateinit var sessionRepository: SessionRepository
     private lateinit var contentUnitRepository: ContentUnitRepository
@@ -88,6 +89,7 @@ class SessionBackedEvaluationDatasetsTest {
 
     @After
     fun tearDown() {
+        viewModels.cancelAndJoinAll()
         database.close()
         modelDir.deleteRecursively()
         Dispatchers.resetMain()
@@ -136,13 +138,13 @@ class SessionBackedEvaluationDatasetsTest {
                 totalUnits = 1,
             )
 
-            val vm = EvaluationDatasetsViewModel(
+            val vm = viewModels.track(EvaluationDatasetsViewModel(
                 repository = evaluationDatasetRepository,
                 sessionRepository = sessionRepository,
                 sessionClassificationRepository = sessionClassificationRepository,
                 workScheduler = fakeScheduler,
                 classifierManager = classifierManager,
-            )
+            ))
 
             // Wait until both sessions are visible
             vm.uiState.first { it.availableSessions.size == 2 }
@@ -235,7 +237,7 @@ class SessionBackedEvaluationDatasetsTest {
                 completedUnitsCount = 1,
             )
 
-            val detailVm = EvaluationDatasetDetailViewModel(
+            val detailVm = viewModels.track(EvaluationDatasetDetailViewModel(
                 datasetId = datasetId,
                 repository = evaluationDatasetRepository,
                 sessionRepository = sessionRepository,
@@ -243,7 +245,7 @@ class SessionBackedEvaluationDatasetsTest {
                 workScheduler = fakeScheduler,
                 classifierManager = classifierManager,
                 csvExporter = evaluationCsvExporter,
-            )
+            ))
 
             val initial = detailVm.uiState.first {
                 it.dataset != null && it.linkedSessionIds == setOf(s1.id) && it.availableSessions.size == 2
@@ -301,13 +303,13 @@ class SessionBackedEvaluationDatasetsTest {
                 completedUnitsCount = 1,
             )
 
-            val listVm = EvaluationDatasetsViewModel(
+            val listVm = viewModels.track(EvaluationDatasetsViewModel(
                 repository = evaluationDatasetRepository,
                 sessionRepository = sessionRepository,
                 sessionClassificationRepository = sessionClassificationRepository,
                 workScheduler = fakeScheduler,
                 classifierManager = classifierManager,
-            )
+            ))
             listVm.deleteDataset(dsToDeleteId)
             listVm.uiState.first { state -> state.datasets.none { it.id == dsToDeleteId } }
 

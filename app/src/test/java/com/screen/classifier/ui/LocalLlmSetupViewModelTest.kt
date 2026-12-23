@@ -41,6 +41,7 @@ import java.io.File
 @Config(sdk = [35])
 class LocalLlmSetupViewModelTest {
 
+    private val viewModels = TestViewModels()
     private lateinit var database: AppDatabase
     private lateinit var promptRepository: ClassificationPromptRepository
     private lateinit var modelDir: File
@@ -64,6 +65,7 @@ class LocalLlmSetupViewModelTest {
 
     @After
     fun tearDown() {
+        viewModels.cancelAndJoinAll()
         if (::viewModelStore.isInitialized) {
             viewModelStore.clear()
         }
@@ -77,13 +79,13 @@ class LocalLlmSetupViewModelTest {
     }
 
     private fun createViewModel(manager: LocalLlmManager): LocalLlmSetupViewModel =
-        ViewModelProvider(
+        viewModels.track(ViewModelProvider(
             viewModelStore,
             LocalLlmSetupViewModel.Factory(
                 localLlmManager = manager,
                 promptRepository = promptRepository,
             ),
-        )[LocalLlmSetupViewModel::class.java]
+        )[LocalLlmSetupViewModel::class.java])
 
     @Test
     fun ggufLifecycleUpdatesStatusAcrossNotConfiguredReadyLoadedUnloadedClearedAndError() = runBlocking {
