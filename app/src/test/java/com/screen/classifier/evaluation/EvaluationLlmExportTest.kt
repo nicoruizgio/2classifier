@@ -10,6 +10,7 @@ import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.data.GroundTruthRepository
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.data.local.AppDatabase
+import com.screen.classifier.domain.ClassProbability
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
 import com.screen.classifier.domain.Clock
@@ -26,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -100,7 +102,12 @@ class EvaluationLlmExportTest {
         val exported = exporter.exportRunPredictionsCsv(datasetId = datasetId, runId = runId)
         val lines = exported.trimEnd('\n').lines()
         assertEquals(5, lines.size)
-        assertEquals(EvaluationCsvExporter.LLM_PREDICTIONS_COLUMNS.joinToString(","), lines[0])
+        assertEquals(
+            "$EXISTING_COLUMNS,predicted_probability,probability_political,probability_non-political",
+            lines[0],
+        )
+        // A generative model gives no probabilities
+        assertTrue(lines.drop(1).all { it.endsWith(",,,") })
 
         // Row 0: TP for political, TN for non-political
         assertTrue(lines[1].contains(",political,1,political,1,VALID,"))
@@ -232,10 +239,155 @@ class EvaluationLlmExportTest {
         val llmCsv = exporter.exportRunPredictionsCsv(datasetId, llmRunId)
         val llmLines = llmCsv.trimEnd('\n').lines()
         assertEquals(3, llmLines.size)
-        assertEquals(EvaluationCsvExporter.LLM_PREDICTIONS_COLUMNS.joinToString(","), llmLines[0])
+        assertEquals(
+            "$EXISTING_COLUMNS,predicted_probability,probability_political,probability_non-political",
+            llmLines[0],
+        )
         assertTrue(llmLines[1].contains(",political,1,political,1,VALID,non-political=TN;political=TP"))
         // Unlabeled unit 1 has blank ground truth and blank outcomes
-        assertTrue(llmLines[2].endsWith(",,2,non-political,2,VALID,"))
+        assertTrue(llmLines[2].endsWith(",,2,non-political,2,VALID,,,,"))
+    }
+
+    @Test
+    fun predictionsCsvOfADecisionModelRunEndsWithUnroundedProbabilityColumns() = runTest {
+        val classes = listOf(
+            ClassificationPromptClass("politics", "A"),
+            ClassificationPromptClass("sports", "B"),
+            ClassificationPromptClass("other", "C"),
+        )
+        val (datasetId, runId) = createCsvBackedRun(listOf("Vote today.", "Unread post.", "Not reached."), classes)
+        val units = evalRepo.getUnits(datasetId)
+        evalRepo.recordRunLlmPrediction(
+            runId, datasetId, units[0].id, "A", "politics", "A", LlmParseStatus.VALID, 1,
+            classProbabilities = listOf(
+                ClassProbability("politics", "A", 0.93456787f),
+                ClassProbability("sports", "B", 0.06541213f),
+                ClassProbability("other", "C", 0.00002f),
+            ),
+        )
+        evalRepo.recordRunLlmPrediction(
+            runId, datasetId, units[1].id, null, null, "context error", LlmParseStatus.INFERENCE_ERROR, 2,
+        )
+
+        val lines = withDefaultLocale(Locale.GERMANY) { exporter.exportRunPredictionsCsv(datasetId, runId) }
+            .trimEnd('\n').lines()
+
+        assertEquals(
+            "$EXISTING_COLUMNS,predicted_probability,probability_politics,probability_sports,probability_other",
+            lines[0],
+        )
+        assertTrue(lines[1], lines[1].endsWith(",A,politics,A,VALID,other=TN;politics=FP;sports=TN,0.93456787,0.93456787,0.06541213,0.00002"))
+        assertTrue(lines[2], lines[2].endsWith(",,,context error,INFERENCE_ERROR,,,,,"))
+        assertTrue(lines[3], lines[3].endsWith(",Not reached.,none,,,,,,,,,"))
+    }
+
+    @Test
+    fun predictionsCsvOfASessionBackedRunHasProbabilityColumns() = runTest {
+        val session = sessionRepo.startSession(1_700_000_000_000L)
+        contentUnitRepo.recordContentUnits(
+            sessionId = session.id,
+            units = listOf(ParsedContentUnit(ContentType.FEED_POST, "Guitar tutorial", "music", false)),
+            capturedAtMillis = 1_700_000_001_000L,
+        )
+        val datasetId = evalRepo.createSessionDataset("Session d1", listOf(session.id), listOf("political"))
+        val runId = createRun(datasetId, BINARY_CLASSES, totalUnits = 1)
+        evalRepo.recordRunSessionLlmPrediction(
+            runId, datasetId, contentUnitRepo.getContentUnitsForSession(session.id).single().id,
+            "2", "non-political", "2", LlmParseStatus.VALID, 1,
+            classProbabilities = listOf(
+                ClassProbability("political", "1", 0.25f),
+                ClassProbability("non-political", "2", 0.75f),
+            ),
+        )
+
+        val lines = exporter.exportRunPredictionsCsv(datasetId, runId).trimEnd('\n').lines()
+
+        assertEquals(
+            "$EXISTING_COLUMNS,predicted_probability,probability_political,probability_non-political",
+            lines[0],
+        )
+        assertTrue(lines[1], lines[1].endsWith(",2,non-political,2,VALID,,0.75,0.25,0.75"))
+    }
+
+    @Test
+    fun probabilityColumnHeadersAreEscapedWhenLabelsContainCommasOrQuotes() = runTest {
+        val (datasetId, runId) = createCsvBackedRun(
+            listOf("Vote today."),
+            listOf(
+                ClassificationPromptClass("news, politics", "1"),
+                ClassificationPromptClass("so-called \"other\"", "2"),
+            ),
+        )
+
+        val header = exporter.exportRunPredictionsCsv(datasetId, runId).lines().first()
+
+        assertEquals(
+            "$EXISTING_COLUMNS,predicted_probability," +
+                "\"probability_news, politics\",\"probability_so-called \"\"other\"\"\"",
+            header,
+        )
+    }
+
+    @Test
+    fun probabilityColumnHeadersNameTheCodeWhenLabelsAreTheSame() = runTest {
+        // Control characters in labels are stored as spaces, so two labels can become the same.
+        val (datasetId, runId) = createCsvBackedRun(listOf("Vote today."), BINARY_CLASSES)
+        evalRepo.recordRunLlmPrediction(
+            runId, datasetId, evalRepo.getUnits(datasetId).single().id, "2", "Party politics", "2",
+            LlmParseStatus.VALID, 1,
+            classProbabilities = listOf(
+                ClassProbability("party politics", "1", 0.25f),
+                ClassProbability("Party politics", "2", 0.75f),
+            ),
+        )
+
+        val lines = exporter.exportRunPredictionsCsv(datasetId, runId).trimEnd('\n').lines()
+
+        assertEquals(
+            "$EXISTING_COLUMNS,predicted_probability," +
+                "probability_party politics (code: 1),probability_Party politics (code: 2)",
+            lines[0],
+        )
+        assertTrue(lines[1], lines[1].endsWith(",0.75,0.25,0.75"))
+    }
+
+    private suspend fun createCsvBackedRun(
+        texts: List<String>,
+        classes: List<ClassificationPromptClass>,
+    ): Pair<Long, Long> {
+        val csv = "text,labels\n" + texts.joinToString("\n") { "$it," }
+        val parsed = (EvaluationCsvParser.parse(csv) as EvaluationCsvParseResult.Success).dataset
+        val datasetId = evalRepo.importDataset("Probabilities", "probabilities.csv", parsed)
+        return datasetId to createRun(datasetId, classes, texts.size)
+    }
+
+    private suspend fun createRun(
+        datasetId: Long,
+        classes: List<ClassificationPromptClass>,
+        totalUnits: Int,
+    ): Long {
+        val prompt = promptRepo.createPrompt(ClassificationPromptDraft("Topics", "Choose the topic.", classes))
+        return evalRepo.createLlmRun(datasetId, "d1-2B-Q4_0.gguf", prompt, totalUnits)
+    }
+
+    private inline fun <T> withDefaultLocale(locale: Locale, block: () -> T): T {
+        val previous = Locale.getDefault()
+        Locale.setDefault(locale)
+        try {
+            return block()
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
+
+    private companion object {
+        const val EXISTING_COLUMNS = "unit_id,row_index,text,ground_truth_labels,predicted_code," +
+            "predicted_label,raw_output,parse_status,outcomes"
+
+        val BINARY_CLASSES = listOf(
+            ClassificationPromptClass("political", "1"),
+            ClassificationPromptClass("non-political", "2"),
+        )
     }
 
     private class FakeClock(var now: Long) : Clock {
