@@ -57,6 +57,29 @@ jobs:
           path: app/build/reports/lint-results-debug.*
           if-no-files-found: ignore
 
+  shell-scripts:
+    name: Shell scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # shellcheck is preinstalled on the runner image.
+      - run: ./scripts/lint_shell.sh
+      - run: ./scripts/download_qwen3_gguf.sh --help
+
+  # Separate job, so a Hugging Face outage is easy to tell from a code failure.
+  model-url:
+    name: Default model URL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/check_model_url.sh
+
   detekt:
     name: Static analysis
     runs-on: ubuntu-24.04
