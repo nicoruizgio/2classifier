@@ -328,6 +328,30 @@ interface EvaluationDatasetDao {
     @Query(
         """
         UPDATE evaluation_runs
+        SET status = 'CANCELLED', completed_at_millis = NULL, last_error = NULL
+        WHERE dataset_id = :datasetId AND status IN ('QUEUED', 'RUNNING')
+        """,
+    )
+    suspend fun cancelRunsInProgress(datasetId: Long)
+
+    @Query(
+        """
+        UPDATE evaluation_datasets
+        SET classification_status = 'QUEUED', classified_unit_count = 0, last_error = NULL
+        WHERE id = :datasetId
+        """,
+    )
+    suspend fun queueDataset(datasetId: Long)
+
+    @Transaction
+    suspend fun cancelRunsInProgressAndQueueDataset(datasetId: Long) {
+        cancelRunsInProgress(datasetId)
+        queueDataset(datasetId)
+    }
+
+    @Query(
+        """
+        UPDATE evaluation_runs
         SET processed_units = :processedUnits
         WHERE id = :runId
         """,

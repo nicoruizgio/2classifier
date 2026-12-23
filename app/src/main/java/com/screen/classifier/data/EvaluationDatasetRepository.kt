@@ -594,15 +594,12 @@ class EvaluationDatasetRepository(
         dao.replaceDatasetSessions(datasetId, links)
     }
 
+    /**
+     * Prepares a dataset for a new job, which never resumes an earlier Evaluation Run. Any run still
+     * in progress, such as one interrupted by the app dying, is cancelled with its progress kept.
+     */
     suspend fun markQueued(datasetId: Long) {
-        val existing = dao.getDatasetWithUnitCount(datasetId) ?: return
-        dao.updateClassificationState(
-            datasetId = datasetId,
-            status = EvaluationClassificationStatus.QUEUED.name,
-            classifiedUnitCount = 0,
-            classifiedAtMillis = existing.classifiedAtMillis,
-            lastError = null,
-        )
+        dao.cancelRunsInProgressAndQueueDataset(datasetId)
     }
 
     suspend fun beginClassificationRun(
