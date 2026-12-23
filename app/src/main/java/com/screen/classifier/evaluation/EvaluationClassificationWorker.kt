@@ -30,10 +30,7 @@ class EvaluationClassificationWorker(
     workerParams: WorkerParameters,
 ) : CoroutineWorker(appContext, workerParams) {
 
-    override suspend fun doWork(): Result =
-        activeDatasets.track(id, inputData.getLong(KEY_DATASET_ID, -1L)) { classify() }
-
-    private suspend fun classify(): Result {
+    override suspend fun doWork(): Result {
         val datasetId = inputData.getLong(KEY_DATASET_ID, -1L)
         if (datasetId <= 0L) {
             return Result.failure(
@@ -41,10 +38,16 @@ class EvaluationClassificationWorker(
             )
         }
 
+        val deps = dependenciesProvider(applicationContext)
+        // Before tracking: once this worker is active, a RUNNING dataset must mean it has its own run.
+        deps.repository.markWorkerStarted(datasetId)
+        return activeDatasets.track(id, datasetId) { classify(datasetId, deps) }
+    }
+
+    private suspend fun classify(datasetId: Long, deps: EvaluationWorkerDependencies): Result {
         val backendType = inputData.getString(KEY_BACKEND_TYPE)
             ?.let { ClassifierBackendType.fromStorageValue(it) }
             ?: ClassifierBackendType.ONNX
-        val deps = dependenciesProvider(applicationContext)
 
         val outcome = when (backendType) {
             ClassifierBackendType.ONNX -> {

@@ -391,7 +391,12 @@ class EvaluationDatasetRepository(
 
     suspend fun deleteRun(runId: Long) {
         val existing = dao.getRunById(runId) ?: return
+        val isLatestEvaluation = getLatestRun(existing.datasetId)?.let { latest ->
+            latest.id == runId && getDataset(existing.datasetId)?.hasStatusOf(latest) == true
+        } == true
         dao.deleteRunById(runId)
+        // Otherwise the dataset's status belongs to another run, or to an evaluation without one.
+        if (!isLatestEvaluation) return
         val latestRemaining = dao.getLatestRunForDataset(existing.datasetId)
         if (latestRemaining != null) {
             dao.updateClassificationState(
@@ -594,15 +599,20 @@ class EvaluationDatasetRepository(
         dao.replaceDatasetSessions(datasetId, links)
     }
 
+    /**
+     * Prepares a dataset for a new job, which never resumes an earlier Evaluation Run. Any run still
+     * in progress, such as one interrupted by the app dying, is cancelled with its progress kept.
+     */
     suspend fun markQueued(datasetId: Long) {
-        val existing = dao.getDatasetWithUnitCount(datasetId) ?: return
-        dao.updateClassificationState(
-            datasetId = datasetId,
-            status = EvaluationClassificationStatus.QUEUED.name,
-            classifiedUnitCount = 0,
-            classifiedAtMillis = existing.classifiedAtMillis,
-            lastError = null,
-        )
+        dao.cancelRunsInProgressAndQueueDataset(datasetId)
+    }
+
+    /**
+     * Cancels runs left in progress, as [markQueued] does, when a job's worker starts. Only a RUNNING
+     * dataset returns to QUEUED, so a cancel that lands just before the worker starts is kept.
+     */
+    suspend fun markWorkerStarted(datasetId: Long) {
+        dao.cancelRunsInProgressAndRequeueRunningDataset(datasetId)
     }
 
     suspend fun beginClassificationRun(

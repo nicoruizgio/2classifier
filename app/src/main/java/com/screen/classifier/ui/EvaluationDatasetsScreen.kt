@@ -550,9 +550,7 @@ private fun EvaluationDatasetCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (dataset.classificationStatus == EvaluationClassificationStatus.COMPLETED ||
-                    dataset.classifiedUnitCount > 0
-                ) {
+                if (dataset.hasResults) {
                     Button(onClick = onOpen) {
                         Icon(
                             imageVector = Icons.Default.Assessment,
