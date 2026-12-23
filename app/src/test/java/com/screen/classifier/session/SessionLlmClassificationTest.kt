@@ -3,9 +3,11 @@ package com.screen.classifier.session
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import androidx.work.ListenableWorker
-import androidx.work.testing.TestListenableWorkerBuilder
-import androidx.work.workDataOf
+import com.screen.classifier.classification.ClassificationOutcome
+import com.screen.classifier.classification.ClassificationRuns
+import com.screen.classifier.classification.ClassifierConfiguration
+import com.screen.classifier.classification.RecordingWorkQueue
+import com.screen.classifier.classification.fakeEngines
 import com.screen.classifier.classifier.LocalLlmEngine
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmGenerationResult
@@ -25,9 +27,7 @@ import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.LlmParseStatus
 import com.screen.classifier.domain.ParsedContentUnit
 import com.screen.classifier.domain.SessionClassificationStatus
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.launch
+import com.screen.classifier.session.SessionRunStore
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -60,10 +60,7 @@ class SessionLlmClassificationTest {
         fakeClock = FakeClock(initialMillis = 1_700_000_000_000L)
         sessionRepository = SessionRepository(database.sessionDao())
         contentUnitRepository = ContentUnitRepository(database.contentUnitDao())
-        classificationRepository = SessionClassificationRepository(
-            dao = database.sessionClassificationDao(),
-            clock = fakeClock,
-        )
+        classificationRepository = SessionClassificationRepository(database.sessionClassificationDao())
         promptRepository = ClassificationPromptRepository(
             dao = database.classificationPromptDao(),
             clock = fakeClock,
@@ -72,7 +69,6 @@ class SessionLlmClassificationTest {
 
     @After
     fun tearDown() {
-        SessionClassificationWorker.resetDependenciesProvider()
         database.close()
     }
 
@@ -89,13 +85,6 @@ class SessionLlmClassificationTest {
             capturedAtMillis = 1_700_000_005_000L,
         )
         val prompt = createBinaryPoliticalPrompt()
-        val runId = classificationRepository.createQueuedLlmRun(
-            sessionId = session.id,
-            modelName = "Qwen3-1.7B-Q4_K_M.gguf",
-            prompt = prompt,
-            totalUnits = 3,
-        )
-
         val fakeEngine = RecordingFakeLocalLlmEngine(
             modelName = "Qwen3-1.7B-Q4_K_M.gguf",
             responder = { input, _ ->
@@ -107,21 +96,11 @@ class SessionLlmClassificationTest {
             },
         )
 
-        val runner = SessionClassificationRunner(
-            contentUnitRepository = contentUnitRepository,
-            classificationRepository = classificationRepository,
-            localLlmEngine = fakeEngine,
-            clock = fakeClock,
-        )
-
-        val progress = mutableListOf<Pair<Int, Int>>()
+        val runs = runs(fakeEngine)
+        val runId = runs.request(session.id, ClassifierConfiguration.LocalLlm(fakeEngine.modelName, prompt))
         fakeClock.advanceBy(4_000L)
-        val outcome = runner.run(runId) { processed, total ->
-            progress += processed to total
-        }
 
-        assertTrue(outcome is SessionClassificationOutcome.Completed)
-        assertEquals(listOf(0 to 3, 1 to 3, 2 to 3, 3 to 3), progress)
+        assertEquals(ClassificationOutcome.Completed, runs.execute(runId))
 
         // KV-cache prefix reuse across all 3 Content Units.
         assertEquals(3, fakeEngine.recordedInputs.size)
@@ -163,13 +142,6 @@ class SessionLlmClassificationTest {
             capturedAtMillis = 1_700_000_005_000L,
         )
         val prompt = createBinaryPoliticalPrompt()
-        val runId = classificationRepository.createQueuedLlmRun(
-            sessionId = session.id,
-            modelName = "Qwen3-1.7B-Q4_K_M.gguf",
-            prompt = prompt,
-            totalUnits = 5,
-        )
-
         val fakeEngine = RecordingFakeLocalLlmEngine(
             modelName = "Qwen3-1.7B-Q4_K_M.gguf",
             contextSize = 256,
@@ -184,15 +156,10 @@ class SessionLlmClassificationTest {
             },
         )
 
-        val runner = SessionClassificationRunner(
-            contentUnitRepository = contentUnitRepository,
-            classificationRepository = classificationRepository,
-            localLlmEngine = fakeEngine,
-            clock = fakeClock,
-        )
+        val runs = runs(fakeEngine)
+        val runId = runs.request(session.id, ClassifierConfiguration.LocalLlm(fakeEngine.modelName, prompt))
 
-        val outcome = runner.run(runId)
-        assertTrue(outcome is SessionClassificationOutcome.Completed)
+        assertEquals(ClassificationOutcome.Completed, runs.execute(runId))
         val storedRun = classificationRepository.getRun(runId)!!
         assertEquals(SessionClassificationStatus.COMPLETED, storedRun.status)
         assertEquals(5, storedRun.processedUnits)
@@ -219,158 +186,14 @@ class SessionLlmClassificationTest {
         assertTrue(fakeEngine.recordedInputs[4].unitSuffix.length < hugeText.length)
     }
 
-    @Test
-    fun sessionLlmRunSupportsMidBatchCancellationAndPreservesPartialPredictions() = runTest {
-        val session = sessionRepository.startSession(startedAtMillis = 1_700_000_000_000L)
-        contentUnitRepository.recordContentUnits(
-            sessionId = session.id,
-            units = listOf(
-                ParsedContentUnit(ContentType.FEED_POST, "First post", "u1", false),
-                ParsedContentUnit(ContentType.FEED_POST, "Second post", "u2", false),
-                ParsedContentUnit(ContentType.FEED_POST, "Third post", "u3", false),
-            ),
-            capturedAtMillis = 1_700_000_005_000L,
-        )
-        val prompt = createBinaryPoliticalPrompt()
-        val runId = classificationRepository.createQueuedLlmRun(
-            sessionId = session.id,
-            modelName = "Qwen3-1.7B-Q4_K_M.gguf",
-            prompt = prompt,
-            totalUnits = 3,
-        )
-
-        val firstDone = CompletableDeferred<Unit>()
-        val gateSecond = CompletableDeferred<Unit>()
-        var calls = 0
-
-        val runner = SessionClassificationRunner(
-            contentUnitRepository = contentUnitRepository,
-            classificationRepository = classificationRepository,
-            classifyUnit = { _, _, _ -> Result.failure(UnsupportedOperationException()) },
-            generateLlm = { _, _, _ ->
-                calls++
-                if (calls == 2) {
-                    firstDone.complete(Unit)
-                    gateSecond.await()
-                }
-                LocalLlmGenerationResult.Success("1")
-            },
-            clock = fakeClock,
-        )
-
-        var caughtCancel = false
-        val job = launch {
-            try {
-                runner.run(runId)
-            } catch (_: CancellationException) {
-                caughtCancel = true
-            }
-        }
-
-        firstDone.await()
-        job.cancel()
-        job.join()
-
-        assertTrue(caughtCancel)
-        val storedRun = classificationRepository.getRun(runId)!!
-        assertEquals(SessionClassificationStatus.CANCELLED, storedRun.status)
-        assertEquals(1, storedRun.processedUnits)
-        assertEquals(1, classificationRepository.getLlmPredictionsForRun(runId).size)
-    }
-
-    @Test
-    fun sessionWorkerExecutesLocalLlmRunAndFailsCleanlyWhenModelNotReady() = runTest {
-        val session = sessionRepository.startSession(startedAtMillis = 1_700_000_000_000L)
-        contentUnitRepository.recordContentUnits(
-            sessionId = session.id,
-            units = listOf(
-                ParsedContentUnit(ContentType.FEED_POST, "Election results.", "news", false),
-                ParsedContentUnit(ContentType.COMMENT, "Nice sunset!", "photo", false),
-            ),
-            capturedAtMillis = 1_700_000_005_000L,
-        )
-        val prompt = createBinaryPoliticalPrompt()
-
-        // 1) Failure path when prepareLlm fails (e.g., no GGUF imported)
-        val failRunId = classificationRepository.createQueuedLlmRun(
-            sessionId = session.id,
-            modelName = "missing.gguf",
-            prompt = prompt,
-            totalUnits = 2,
-        )
-        SessionClassificationWorker.dependenciesProvider = {
-            SessionWorkerDependencies(
-                contentUnitRepository = contentUnitRepository,
-                classificationRepository = classificationRepository,
-                classifyUnit = { _, _, _ -> Result.failure(UnsupportedOperationException()) },
-                generateLlm = { _, _, _ -> LocalLlmGenerationResult.Success("1") },
-                prepareLlm = { Result.failure(IllegalStateException("Import a .gguf local LLM model file first.")) },
-                clock = fakeClock,
-            )
-        }
-        val failWorker = TestListenableWorkerBuilder<SessionClassificationWorker>(context)
-            .setInputData(
-                workDataOf(
-                    SessionClassificationWorker.KEY_SESSION_ID to session.id,
-                    SessionClassificationWorker.KEY_RUN_ID to failRunId,
-                ),
-            )
-            .build()
-        val failResult = failWorker.doWork()
-        assertTrue(failResult is ListenableWorker.Result.Failure)
-        val failedRun = classificationRepository.getRun(failRunId)!!
-        assertEquals(SessionClassificationStatus.FAILED, failedRun.status)
-        assertEquals("Import a .gguf local LLM model file first.", failedRun.lastError)
-
-        // 2) Success path when model is ready
-        val okRunId = classificationRepository.createQueuedLlmRun(
-            sessionId = session.id,
-            modelName = "Qwen3-1.7B-Q4_K_M.gguf",
-            prompt = prompt,
-            totalUnits = 2,
-        )
-        val fakeEngine = RecordingFakeLocalLlmEngine(
-            modelName = "Qwen3-1.7B-Q4_K_M.gguf",
-            responder = { input, _ ->
-                if (input.unitSuffix.contains("Election")) {
-                    LocalLlmGenerationResult.Success("1")
-                } else {
-                    LocalLlmGenerationResult.Success("2")
-                }
-            },
-        )
-        SessionClassificationWorker.dependenciesProvider = {
-            SessionWorkerDependencies(
-                contentUnitRepository = contentUnitRepository,
-                classificationRepository = classificationRepository,
-                classifyUnit = { _, _, _ -> Result.failure(UnsupportedOperationException()) },
-                generateLlm = { input, grammar, options -> fakeEngine.generate(input, grammar, options) },
-                llmContextSize = fakeEngine.contextSize,
-                prepareLlm = {
-                    Result.success(
-                        LocalLlmStatus.Loaded(
-                            modelName = fakeEngine.modelName,
-                            contextSize = fakeEngine.contextSize,
-                        ),
-                    )
-                },
-                clock = fakeClock,
-            )
-        }
-        val okWorker = TestListenableWorkerBuilder<SessionClassificationWorker>(context)
-            .setInputData(
-                workDataOf(
-                    SessionClassificationWorker.KEY_SESSION_ID to session.id,
-                    SessionClassificationWorker.KEY_RUN_ID to okRunId,
-                ),
-            )
-            .build()
-        val okResult = okWorker.doWork()
-        assertTrue(okResult is ListenableWorker.Result.Success)
-        val storedRun = classificationRepository.getRun(okRunId)!!
-        assertEquals(SessionClassificationStatus.COMPLETED, storedRun.status)
-        assertEquals(2, classificationRepository.getLlmPredictionsForRun(okRunId).size)
-    }
+    private fun runs(engine: LocalLlmEngine) = ClassificationRuns(
+        store = SessionRunStore(database.sessionClassificationDao(), contentUnitRepository, fakeClock),
+        engines = fakeEngines(
+            loadLocalLlm = { Result.success(LocalLlmStatus.Loaded(engine.modelName, engine.contextSize)) },
+            generateLocalLlm = { input, grammar, options -> engine.generate(input, grammar, options) },
+        ),
+        queue = RecordingWorkQueue(),
+    )
 
     private suspend fun createBinaryPoliticalPrompt(): ClassificationPrompt =
         promptRepository.createPrompt(

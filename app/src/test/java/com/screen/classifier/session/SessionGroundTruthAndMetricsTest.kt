@@ -3,8 +3,13 @@ package com.screen.classifier.session
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.screen.classifier.classifier.LabelScore
-import com.screen.classifier.classifier.ZeroShotClassificationResult
+import com.screen.classifier.classification.ClassificationOutcome
+import com.screen.classifier.classification.ClassificationRuns
+import com.screen.classifier.classification.ClassifierConfiguration
+import com.screen.classifier.classification.RecordingWorkQueue
+import com.screen.classifier.classification.fakeEngines
+import com.screen.classifier.classification.insertCompletedRun
+import com.screen.classifier.classification.scores
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.GroundTruthRepository
 import com.screen.classifier.data.SessionClassificationRepository
@@ -16,12 +21,12 @@ import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.EvaluationMetricsCalculator
 import com.screen.classifier.domain.ParsedContentUnit
 import com.screen.classifier.domain.ScoredGroundTruthUnit
+import com.screen.classifier.session.SessionRunStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,10 +53,7 @@ class SessionGroundTruthAndMetricsTest {
         fakeClock = FakeClock(1_700_000_000_000L)
         sessionRepository = SessionRepository(database.sessionDao())
         contentUnitRepository = ContentUnitRepository(database.contentUnitDao())
-        classificationRepository = SessionClassificationRepository(
-            dao = database.sessionClassificationDao(),
-            clock = fakeClock,
-        )
+        classificationRepository = SessionClassificationRepository(database.sessionClassificationDao())
         groundTruthRepository = GroundTruthRepository(
             groundTruthDao = database.contentUnitGroundTruthDao(),
             contentUnitRepository = contentUnitRepository,
@@ -63,6 +65,15 @@ class SessionGroundTruthAndMetricsTest {
     fun tearDown() {
         database.close()
     }
+
+    private fun sessionRunStore() =
+        SessionRunStore(database.sessionClassificationDao(), contentUnitRepository, fakeClock)
+
+    private fun configuration(labels: List<String>) = ClassifierConfiguration.ZeroShot(
+        modelName = "mdeberta-v3-int8",
+        candidateLabels = labels,
+        hypothesisTemplate = "This text is about {}.",
+    )
 
     @Test
     fun sharedGroundTruthPersistsSeparatelyAndSurvivesClassificationReruns() = runTest {
@@ -95,38 +106,11 @@ class SessionGroundTruthAndMetricsTest {
         assertEquals(listOf("economy"), groundTruthRepository.getForSession(session.id)[units[2].id]!!.labels)
 
         // Run classification TWICE to ensure re-running never overwrites shared ground truth
-        val runner = SessionClassificationRunner(
-            contentUnitRepository = contentUnitRepository,
-            classificationRepository = classificationRepository,
-            classifyUnit = { text, labels, template ->
-                Result.success(
-                    ZeroShotClassificationResult(
-                        text = text,
-                        hypothesisTemplate = template,
-                        scores = labels.map { LabelScore(it, 0.77f) },
-                    ),
-                )
-            },
-            clock = fakeClock,
-        )
-
-        val run1 = classificationRepository.createQueuedRun(
-            sessionId = session.id,
-            modelName = "mdeberta-v3-int8",
-            hypothesisTemplate = "This text is about {}.",
-            labels = listOf("political"),
-            totalUnits = units.size,
-        )
-        assertTrue(runner.run(run1) is SessionClassificationOutcome.Completed)
-
-        val run2 = classificationRepository.createQueuedRun(
-            sessionId = session.id,
-            modelName = "mdeberta-v3-int8",
-            hypothesisTemplate = "This text is about {}.",
-            labels = listOf("political", "economy"),
-            totalUnits = units.size,
-        )
-        assertTrue(runner.run(run2) is SessionClassificationOutcome.Completed)
+        val runs = ClassificationRuns(sessionRunStore(), fakeEngines(), RecordingWorkQueue())
+        for (labels in listOf(listOf("political"), listOf("political", "economy"))) {
+            val runId = runs.request(session.id, configuration(labels))
+            assertEquals(ClassificationOutcome.Completed, runs.execute(runId))
+        }
 
         // Ground truth annotations remain completely intact
         val afterReruns = groundTruthRepository.getForSession(session.id)
@@ -163,24 +147,11 @@ class SessionGroundTruthAndMetricsTest {
 
         // Persist raw classification scores for all 5 units
         val scoresByUnitIndex = listOf(0.91f, 0.42f, 0.68f, 0.12f, 0.99f)
-        val runId = classificationRepository.createQueuedRun(
-            sessionId = session.id,
-            modelName = "mdeberta-v3-int8",
-            hypothesisTemplate = "This text is about {}.",
-            labels = listOf("political"),
-            totalUnits = units.size,
+        sessionRunStore().insertCompletedRun(
+            targetId = session.id,
+            configuration = configuration(listOf("political")),
+            results = units.mapIndexed { idx, unit -> unit.id to scores("political" to scoresByUnitIndex[idx]) }.toMap(),
         )
-        classificationRepository.markRunRunning(runId, units.size)
-        units.forEachIndexed { idx, unit ->
-            classificationRepository.recordUnitScores(
-                runId = runId,
-                sessionId = session.id,
-                contentUnitId = unit.id,
-                scores = listOf(LabelScore("political", scoresByUnitIndex[idx])),
-                processedUnitsCount = idx + 1,
-            )
-        }
-        classificationRepository.markRunCompleted(runId, units.size, units.size)
 
         val storedScoresByUnit = classificationRepository.getLatestScoresForSession(session.id)
             .groupBy { it.contentUnitId }

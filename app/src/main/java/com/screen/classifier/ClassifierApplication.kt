@@ -2,6 +2,9 @@ package com.screen.classifier
 
 import android.app.Application
 import android.content.Context
+import com.screen.classifier.classification.ClassificationRuns
+import com.screen.classifier.classification.ClassifierEngines
+import com.screen.classifier.classification.WorkManagerClassificationQueue
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.LocalLlmManager
 import com.screen.classifier.classifier.LocalLlmModelStore
@@ -19,9 +22,9 @@ import com.screen.classifier.export.EvaluationCsvExporter
 import com.screen.classifier.export.SessionCsvExporter
 import com.screen.classifier.inspector.AccessibilityInspectorRecorder
 import com.screen.classifier.inspector.InspectorDumpStore
-import com.screen.classifier.session.SessionClassificationWorkScheduler
+import com.screen.classifier.session.SessionClassificationWorker
 import com.screen.classifier.session.SessionCoordinator
-import com.screen.classifier.session.WorkManagerSessionClassificationScheduler
+import com.screen.classifier.session.SessionRunStore
 
 class ClassifierApplication : Application() {
 
@@ -40,7 +43,7 @@ class ClassifierApplication : Application() {
     lateinit var groundTruthRepository: GroundTruthRepository
         private set
 
-    lateinit var sessionClassificationScheduler: SessionClassificationWorkScheduler
+    lateinit var sessionClassificationRuns: ClassificationRuns
         private set
 
     lateinit var sessionCsvExporter: SessionCsvExporter
@@ -89,11 +92,6 @@ class ClassifierApplication : Application() {
             groundTruthDao = database.contentUnitGroundTruthDao(),
             contentUnitRepository = contentUnitRepository,
         )
-        sessionClassificationScheduler = WorkManagerSessionClassificationScheduler(
-            context = this,
-            contentUnitRepository = contentUnitRepository,
-            classificationRepository = sessionClassificationRepository,
-        )
         sessionCsvExporter = SessionCsvExporter(
             contentUnitRepository = contentUnitRepository,
             classificationRepository = sessionClassificationRepository,
@@ -126,6 +124,15 @@ class ClassifierApplication : Application() {
         localLlmModelStore = LocalLlmModelStore(LocalLlmModelStore.defaultDirectory(this))
         localLlmManager = LocalLlmManager(localLlmModelStore)
         classificationPromptRepository = ClassificationPromptRepository(database.classificationPromptDao())
+        sessionClassificationRuns = ClassificationRuns(
+            store = SessionRunStore(database.sessionClassificationDao(), contentUnitRepository),
+            engines = ClassifierEngines(classifierManager, localLlmManager),
+            queue = WorkManagerClassificationQueue(
+                context = this,
+                workName = SessionClassificationWorker.WORK_NAME,
+                workerClass = SessionClassificationWorker::class.java,
+            ),
+        )
     }
 
     companion object {

@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -47,25 +48,69 @@ interface SessionClassificationDao {
     )
     suspend fun getLatestRunPerSession(): List<SessionClassificationRunEntity>
 
+    /** Queues a run, first cancelling the Session's other runs in progress. */
+    @Transaction
+    suspend fun insertRunReplacingRunsInProgress(run: SessionClassificationRunEntity): Long {
+        cancelRunsInProgress(run.sessionId)
+        return insertRun(run)
+    }
+
     @Query(
         """
         UPDATE session_classification_runs
-        SET status = :status,
-            processed_units = :processedUnits,
-            total_units = :totalUnits,
-            completed_at_millis = :completedAtMillis,
-            last_error = :lastError
-        WHERE id = :runId
+        SET status = 'CANCELLED', completed_at_millis = NULL, last_error = NULL
+        WHERE session_id = :sessionId AND status IN ('QUEUED', 'RUNNING')
         """,
     )
-    suspend fun updateRunState(
-        runId: Long,
-        status: String,
-        processedUnits: Int,
-        totalUnits: Int,
-        completedAtMillis: Long?,
-        lastError: String?,
+    suspend fun cancelRunsInProgress(sessionId: Long)
+
+    @Query(
+        """
+        UPDATE session_classification_runs
+        SET status = 'QUEUED'
+        WHERE id = :runId AND status = 'RUNNING'
+        """,
     )
+    suspend fun requeueRun(runId: Long)
+
+    @Query(
+        """
+        UPDATE session_classification_runs
+        SET status = 'RUNNING',
+            model_name = :modelName,
+            processed_units = :processedUnits,
+            total_units = :totalUnits
+        WHERE id = :runId AND status IN ('QUEUED', 'RUNNING')
+        """,
+    )
+    suspend fun startRun(runId: Long, modelName: String, processedUnits: Int, totalUnits: Int): Int
+
+    @Query(
+        """
+        UPDATE session_classification_runs
+        SET status = 'COMPLETED', processed_units = total_units, completed_at_millis = :completedAtMillis
+        WHERE id = :runId AND status IN ('QUEUED', 'RUNNING')
+        """,
+    )
+    suspend fun completeRun(runId: Long, completedAtMillis: Long): Int
+
+    @Query(
+        """
+        UPDATE session_classification_runs
+        SET status = 'FAILED', last_error = :lastError
+        WHERE id = :runId AND status IN ('QUEUED', 'RUNNING')
+        """,
+    )
+    suspend fun failRun(runId: Long, lastError: String): Int
+
+    @Query(
+        """
+        SELECT content_unit_id FROM content_unit_scores WHERE run_id = :runId
+        UNION
+        SELECT content_unit_id FROM content_unit_llm_predictions WHERE run_id = :runId
+        """,
+    )
+    suspend fun getClassifiedContentUnitIds(runId: Long): List<Long>
 
     @Query(
         """

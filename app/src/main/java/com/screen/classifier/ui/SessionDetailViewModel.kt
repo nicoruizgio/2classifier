@@ -5,11 +5,11 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.screen.classifier.classification.ClassificationRuns
+import com.screen.classifier.classification.ClassifierConfiguration
 import com.screen.classifier.classifier.ClassifierManager
-import com.screen.classifier.classifier.ClassifierStatus
 import com.screen.classifier.classifier.LocalLlmManager
 import com.screen.classifier.classifier.LocalLlmStorageSnapshot
-import com.screen.classifier.classifier.ModelConfig
 import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.ContentUnitRepository
@@ -28,7 +28,6 @@ import com.screen.classifier.domain.SessionClassificationRun
 import com.screen.classifier.domain.ThresholdEvaluator
 import com.screen.classifier.export.SessionCsvExporter
 import com.screen.classifier.export.SessionCsvSharer
-import com.screen.classifier.session.SessionClassificationWorkScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -113,7 +112,7 @@ class SessionDetailViewModel(
     sessionRepository: SessionRepository,
     contentUnitRepository: ContentUnitRepository,
     classificationRepository: SessionClassificationRepository,
-    private val workScheduler: SessionClassificationWorkScheduler,
+    private val classificationRuns: ClassificationRuns,
     private val classifierManager: ClassifierManager,
     private val csvExporter: SessionCsvExporter,
     private val localLlmManager: LocalLlmManager? = null,
@@ -334,7 +333,9 @@ class SessionDetailViewModel(
         val current = controls.value
         val labels = SessionClassificationDefaults.parseCandidateLabels(current.candidateLabelsText)
 
-        if (!classifierManager.modelStore.snapshot.value.isComplete) {
+        val storage = classifierManager.modelStore.snapshot.value
+        val onnxModel = storage.onnxModel
+        if (onnxModel == null || !storage.isComplete) {
             controls.update {
                 it.copy(
                     classificationError = "Import an ONNX model and tokenizer in the Model tab first.",
@@ -349,21 +350,16 @@ class SessionDetailViewModel(
             return
         }
 
-        val modelName = when (val status = classifierManager.status.value) {
-            is ClassifierStatus.Loaded -> status.modelId
-            is ClassifierStatus.ReadyToLoad -> status.onnxModelName
-            else -> classifierManager.modelStore.snapshot.value.onnxModel?.name
-                ?: ModelConfig.DEFAULT_MODEL_ID
-        }
-
         viewModelScope.launch {
             controls.update { it.copy(classificationError = null) }
             runCatchingCancellable {
-                workScheduler.enqueueClassification(
-                    sessionId = sessionId,
-                    modelName = modelName,
-                    candidateLabels = labels,
-                    hypothesisTemplate = SessionClassificationDefaults.DEFAULT_HYPOTHESIS_TEMPLATE,
+                classificationRuns.request(
+                    sessionId,
+                    ClassifierConfiguration.ZeroShot(
+                        modelName = onnxModel.name,
+                        candidateLabels = labels,
+                        hypothesisTemplate = SessionClassificationDefaults.DEFAULT_HYPOTHESIS_TEMPLATE,
+                    ),
                 )
             }.onFailure { err ->
                 controls.update {
@@ -402,10 +398,9 @@ class SessionDetailViewModel(
         viewModelScope.launch {
             controls.update { it.copy(classificationError = null) }
             runCatchingCancellable {
-                workScheduler.enqueueLlmClassification(
-                    sessionId = sessionId,
-                    modelName = modelName,
-                    prompt = prompt,
+                classificationRuns.request(
+                    sessionId,
+                    ClassifierConfiguration.LocalLlm(modelName = modelName, prompt = prompt),
                 )
             }.onFailure { err ->
                 controls.update {
@@ -421,7 +416,7 @@ class SessionDetailViewModel(
         viewModelScope.launch {
             controls.update { it.copy(classificationError = null) }
             runCatchingCancellable {
-                workScheduler.cancelClassification(sessionId)
+                classificationRuns.cancel(sessionId)
             }.onFailure { err ->
                 controls.update {
                     it.copy(
@@ -521,7 +516,7 @@ class SessionDetailViewModel(
         private val sessionRepository: SessionRepository,
         private val contentUnitRepository: ContentUnitRepository,
         private val classificationRepository: SessionClassificationRepository,
-        private val workScheduler: SessionClassificationWorkScheduler,
+        private val classificationRuns: ClassificationRuns,
         private val classifierManager: ClassifierManager,
         private val csvExporter: SessionCsvExporter,
         private val localLlmManager: LocalLlmManager? = null,
@@ -534,7 +529,7 @@ class SessionDetailViewModel(
                 sessionRepository = sessionRepository,
                 contentUnitRepository = contentUnitRepository,
                 classificationRepository = classificationRepository,
-                workScheduler = workScheduler,
+                classificationRuns = classificationRuns,
                 classifierManager = classifierManager,
                 csvExporter = csvExporter,
                 localLlmManager = localLlmManager,

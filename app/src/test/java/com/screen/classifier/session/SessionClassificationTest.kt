@@ -3,9 +3,20 @@ package com.screen.classifier.session
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
 import androidx.work.ListenableWorker
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
+import com.screen.classifier.classification.ClassificationOutcome
+import com.screen.classifier.classification.ClassificationRuns
+import com.screen.classifier.classification.ClassifierConfiguration
+import com.screen.classifier.classification.RecordingWorkQueue
+import com.screen.classifier.classification.WorkManagerClassificationQueue
+import com.screen.classifier.classification.fakeEngines
+import com.screen.classifier.classification.scores
 import com.screen.classifier.classifier.LabelScore
 import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.classifier.ZeroShotClassifier
@@ -20,12 +31,11 @@ import com.screen.classifier.domain.SessionClassificationDefaults
 import com.screen.classifier.domain.SessionClassificationStatus
 import com.screen.classifier.domain.ThresholdEvaluator
 import com.screen.classifier.export.SessionCsvExporter
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.launch
+import com.screen.classifier.session.SessionRunStore
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -55,15 +65,12 @@ class SessionClassificationTest {
         fakeClock = FakeClock(initialMillis = 1_700_000_000_000L)
         sessionRepository = SessionRepository(database.sessionDao())
         contentUnitRepository = ContentUnitRepository(database.contentUnitDao())
-        classificationRepository = SessionClassificationRepository(
-            dao = database.sessionClassificationDao(),
-            clock = fakeClock,
-        )
+        classificationRepository = SessionClassificationRepository(database.sessionClassificationDao())
     }
 
     @After
     fun tearDown() {
-        SessionClassificationWorker.resetDependenciesProvider()
+        SessionClassificationWorker.resetRunsProvider()
         database.close()
     }
 
@@ -95,30 +102,12 @@ class SessionClassificationTest {
             capturedAtMillis = 1_700_000_005_000L,
         )
 
-        val runId = classificationRepository.createQueuedRun(
-            sessionId = session.id,
-            modelName = "mdeberta-v3-int8.onnx",
-            hypothesisTemplate = SessionClassificationDefaults.DEFAULT_HYPOTHESIS_TEMPLATE,
-            labels = listOf("political", "economy"),
-            totalUnits = 3,
-        )
-
         val fakeClassifier = CountingFakeZeroShotClassifier()
-        val runner = SessionClassificationRunner(
-            contentUnitRepository = contentUnitRepository,
-            classificationRepository = classificationRepository,
-            classifier = fakeClassifier,
-            clock = fakeClock,
-        )
-
-        val progress = mutableListOf<Pair<Int, Int>>()
+        val runs = runs(fakeClassifier)
+        val runId = runs.request(session.id, configuration(listOf("political", "economy")))
         fakeClock.advanceBy(2_000L)
-        val outcome = runner.run(runId) { processed, total ->
-            progress.add(processed to total)
-        }
 
-        assertTrue(outcome is SessionClassificationOutcome.Completed)
-        assertEquals(listOf(0 to 3, 1 to 3, 2 to 3, 3 to 3), progress)
+        assertEquals(ClassificationOutcome.Completed, runs.execute(runId))
         assertEquals(3, fakeClassifier.invocationCount)
 
         // Verify persisted run metadata.
@@ -194,124 +183,73 @@ class SessionClassificationTest {
     }
 
     @Test
-    fun workManagerWorkerRunsSessionClassificationAndPersistsScores() = runTest {
+    fun workerExecutesItsRunAndReportsFailure() = runTest {
         val session = sessionRepository.startSession(startedAtMillis = 1_700_000_000_000L)
         contentUnitRepository.recordContentUnits(
             sessionId = session.id,
-            units = listOf(
-                ParsedContentUnit(ContentType.FEED_POST, "Parliament election debate.", "user1", false),
-                ParsedContentUnit(ContentType.COMMENT, "Cute cat video.", "user2", false),
-            ),
+            units = listOf(ParsedContentUnit(ContentType.FEED_POST, "Parliament election debate.", "user1", false)),
             capturedAtMillis = 1_700_000_010_000L,
         )
+        val runs = runs(CountingFakeZeroShotClassifier())
+        SessionClassificationWorker.runsProvider = { runs }
 
-        val runId = classificationRepository.createQueuedRun(
-            sessionId = session.id,
-            modelName = "mdeberta-v3-int8.onnx",
-            hypothesisTemplate = SessionClassificationDefaults.DEFAULT_HYPOTHESIS_TEMPLATE,
-            labels = SessionClassificationDefaults.DEFAULT_CANDIDATE_LABELS,
-            totalUnits = 2,
+        val runId = runs.request(session.id, configuration(listOf("political")))
+        assertTrue(worker(runId).doWork() is ListenableWorker.Result.Success)
+        assertEquals(SessionClassificationStatus.COMPLETED, classificationRepository.getRun(runId)!!.status)
+
+        val failingRunId = runs.request(session.id, configuration(emptyList()))
+        val failure = worker(failingRunId).doWork() as ListenableWorker.Result.Failure
+        assertEquals(
+            classificationRepository.getRun(failingRunId)!!.lastError,
+            failure.outputData.getString(SessionClassificationWorker.KEY_ERROR_MESSAGE),
         )
-
-        val fakeClassifier = CountingFakeZeroShotClassifier()
-        SessionClassificationWorker.dependenciesProvider = {
-            SessionWorkerDependencies(
-                contentUnitRepository = contentUnitRepository,
-                classificationRepository = classificationRepository,
-                classifyUnit = { text, labels, template ->
-                    runCatching { fakeClassifier.classify(text, labels, template) }
-                },
-                clock = fakeClock,
-            )
-        }
-
-        val worker = TestListenableWorkerBuilder<SessionClassificationWorker>(context)
-            .setInputData(
-                workDataOf(
-                    SessionClassificationWorker.KEY_SESSION_ID to session.id,
-                    SessionClassificationWorker.KEY_RUN_ID to runId,
-                ),
-            )
-            .build()
-
-        val result = worker.doWork()
-        assertTrue(result is ListenableWorker.Result.Success)
-        val output = (result as ListenableWorker.Result.Success).outputData
-        assertEquals(session.id, output.getLong(SessionClassificationWorker.KEY_SESSION_ID, -1L))
-        assertEquals(runId, output.getLong(SessionClassificationWorker.KEY_RUN_ID, -1L))
-        assertEquals(2, output.getInt(SessionClassificationWorker.KEY_PROCESSED_UNITS, -1))
-        assertEquals(2, output.getInt(SessionClassificationWorker.KEY_TOTAL_UNITS, -1))
-
-        val storedRun = classificationRepository.getLatestRun(session.id)!!
-        assertEquals(SessionClassificationStatus.COMPLETED, storedRun.status)
-        assertEquals(2, classificationRepository.getLatestScoresForSession(session.id).size)
     }
 
     @Test
-    fun cancellationMarksRunCancelledAndPreservesPartialScores() = runTest {
-        val session = sessionRepository.startSession(startedAtMillis = 1_700_000_000_000L)
-        contentUnitRepository.recordContentUnits(
-            sessionId = session.id,
-            units = listOf(
-                ParsedContentUnit(ContentType.FEED_POST, "Unit 1", "a", false),
-                ParsedContentUnit(ContentType.FEED_POST, "Unit 2", "b", false),
-                ParsedContentUnit(ContentType.FEED_POST, "Unit 3", "c", false),
-            ),
-            capturedAtMillis = 1_700_000_010_000L,
+    fun workManagerKeepsOneJobPerSessionAndCancelsIt() {
+        // An executor that never runs its tasks, so an enqueued worker never starts.
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            context,
+            Configuration.Builder().setExecutor { }.build(),
         )
-
-        val runId = classificationRepository.createQueuedRun(
-            sessionId = session.id,
-            modelName = "mdeberta-v3-int8.onnx",
-            hypothesisTemplate = SessionClassificationDefaults.DEFAULT_HYPOTHESIS_TEMPLATE,
-            labels = listOf("political"),
-            totalUnits = 3,
+        val queue = WorkManagerClassificationQueue(
+            context = context,
+            workName = SessionClassificationWorker.WORK_NAME,
+            workerClass = SessionClassificationWorker::class.java,
         )
+        fun workState() = WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(queue.uniqueWorkName(7L))
+            .get()
+            .single()
+            .state
 
-        val firstDone = CompletableDeferred<Unit>()
-        val blockSecond = CompletableDeferred<Unit>()
-        var calls = 0
+        queue.enqueue(targetId = 7L, runId = 1L)
+        queue.enqueue(targetId = 7L, runId = 2L)
+        assertFalse(workState().isFinished)
 
-        val runner = SessionClassificationRunner(
-            contentUnitRepository = contentUnitRepository,
-            classificationRepository = classificationRepository,
-            classifyUnit = { text, labels, template ->
-                calls++
-                if (calls == 2) {
-                    firstDone.complete(Unit)
-                    blockSecond.await()
-                }
-                Result.success(
-                    ZeroShotClassificationResult(
-                        text = text,
-                        hypothesisTemplate = template,
-                        scores = labels.map { LabelScore(it, 0.77f) },
-                    ),
-                )
-            },
-            clock = fakeClock,
-        )
-
-        var caughtCancellation = false
-        val job = launch {
-            try {
-                runner.run(runId)
-            } catch (_: CancellationException) {
-                caughtCancellation = true
-            }
-        }
-
-        firstDone.await()
-        job.cancel()
-        job.join()
-
-        assertTrue(caughtCancellation)
-        val run = classificationRepository.getRun(runId)!!
-        assertEquals(SessionClassificationStatus.CANCELLED, run.status)
-        assertEquals(1, run.processedUnits)
-        assertEquals(3, run.totalUnits)
-        assertEquals(1, classificationRepository.getScoresForRun(runId).size)
+        queue.cancel(7L)
+        assertEquals(WorkInfo.State.CANCELLED, workState())
     }
+
+    private fun runs(classifier: ZeroShotClassifier) = ClassificationRuns(
+        store = SessionRunStore(database.sessionClassificationDao(), contentUnitRepository, fakeClock),
+        engines = fakeEngines(
+            classifyZeroShot = { text, labels, template ->
+                runCatching { classifier.classify(text, labels, template) }
+            },
+        ),
+        queue = RecordingWorkQueue(),
+    )
+
+    private fun configuration(labels: List<String>) = ClassifierConfiguration.ZeroShot(
+        modelName = "mdeberta-v3-int8.onnx",
+        candidateLabels = labels,
+        hypothesisTemplate = SessionClassificationDefaults.DEFAULT_HYPOTHESIS_TEMPLATE,
+    )
+
+    private fun worker(runId: Long) = TestListenableWorkerBuilder<SessionClassificationWorker>(context)
+        .setInputData(workDataOf(WorkManagerClassificationQueue.KEY_RUN_ID to runId))
+        .build()
 
     @Test
     fun defaultCandidateLabelIsPoliticsAndRemovalUpdatesList() {

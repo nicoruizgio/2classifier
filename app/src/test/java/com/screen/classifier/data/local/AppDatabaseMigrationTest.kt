@@ -4,6 +4,10 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.screen.classifier.classification.ClassifierConfiguration
+import com.screen.classifier.classification.insertCompletedRun
+import com.screen.classifier.classification.prediction
+import com.screen.classifier.classification.scores
 import com.screen.classifier.classifier.LabelScore
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.ContentUnitRepository
@@ -18,6 +22,8 @@ import com.screen.classifier.domain.EvaluationClassificationStatus
 import com.screen.classifier.domain.EvaluationDatasetSourceType
 import com.screen.classifier.domain.LlmParseStatus
 import com.screen.classifier.domain.SessionClassificationStatus
+import com.screen.classifier.session.SessionRunStore
+import java.io.File
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -28,7 +34,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -1451,25 +1456,14 @@ class AppDatabaseMigrationTest {
                 negativeClassLabel = "non-political",
             ),
         )
-        val llmRunId = sessionClassificationRepo.createQueuedLlmRun(
-            sessionId = 1L,
-            modelName = "Qwen3-1.7B-Q4_K_M.gguf",
-            prompt = prompt,
-            totalUnits = 1,
+        val llmRunId = SessionRunStore(
+            db.sessionClassificationDao(),
+            ContentUnitRepository(db.contentUnitDao()),
+        ).insertCompletedRun(
+            targetId = 1L,
+            configuration = ClassifierConfiguration.LocalLlm("Qwen3-1.7B-Q4_K_M.gguf", prompt),
+            results = mapOf(10L to prediction("1", "political")),
         )
-        sessionClassificationRepo.markRunRunning(llmRunId, 1)
-        sessionClassificationRepo.recordUnitLlmPrediction(
-            runId = llmRunId,
-            sessionId = 1L,
-            contentUnitId = 10L,
-            predictedCode = "1",
-            predictedLabel = "political",
-            rawOutput = "1",
-            parseStatus = LlmParseStatus.VALID,
-            processedUnitsCount = 1,
-            scoredAtMillis = 1700000090000L,
-        )
-        sessionClassificationRepo.markRunCompleted(llmRunId, 1, 1, 1700000090000L)
 
         val llmRun = sessionClassificationRepo.getRun(llmRunId)!!
         assertEquals(ClassifierBackendType.LOCAL_LLM, llmRun.backendType)

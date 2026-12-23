@@ -8,6 +8,7 @@ import com.screen.classifier.ClassifierApplication
 import com.screen.classifier.classifier.LocalLlmGenerateFn
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmStatus
+import com.screen.classifier.classifier.ZeroShotClassifyFn
 import com.screen.classifier.coroutines.ActiveWork
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.EvaluationDatasetRepository

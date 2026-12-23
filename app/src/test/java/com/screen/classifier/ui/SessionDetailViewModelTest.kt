@@ -3,8 +3,14 @@ package com.screen.classifier.ui
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.screen.classifier.classification.ClassificationRuns
+import com.screen.classifier.classification.ClassifierConfiguration
+import com.screen.classifier.classification.RecordingWorkQueue
+import com.screen.classifier.classification.fakeEngines
+import com.screen.classifier.classification.insertCompletedRun
+import com.screen.classifier.classification.prediction
+import com.screen.classifier.classification.scores
 import com.screen.classifier.classifier.ClassifierManager
-import com.screen.classifier.classifier.LabelScore
 import com.screen.classifier.classifier.LocalLlmManager
 import com.screen.classifier.classifier.LocalLlmModelStore
 import com.screen.classifier.classifier.LocalModelStore
@@ -13,7 +19,6 @@ import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.SessionClassificationRepository
 import com.screen.classifier.data.SessionRepository
 import com.screen.classifier.data.local.AppDatabase
-import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
 import com.screen.classifier.domain.ClassifierBackendType
@@ -21,10 +26,10 @@ import com.screen.classifier.domain.ContentType
 import com.screen.classifier.domain.LlmParseStatus
 import com.screen.classifier.domain.ParsedContentUnit
 import com.screen.classifier.export.SessionCsvExporter
-import com.screen.classifier.session.SessionClassificationWorkScheduler
+import com.screen.classifier.session.SessionRunStore
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -40,7 +45,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -54,6 +58,8 @@ class SessionDetailViewModelTest {
     private lateinit var classificationRepository: SessionClassificationRepository
     private lateinit var csvExporter: SessionCsvExporter
     private lateinit var promptRepository: ClassificationPromptRepository
+    private lateinit var classificationRuns: ClassificationRuns
+    private val workQueue = RecordingWorkQueue()
     private lateinit var modelDir: File
     private lateinit var llmModelDir: File
     private lateinit var classifierManager: ClassifierManager
@@ -70,6 +76,7 @@ class SessionDetailViewModelTest {
         contentUnitRepository = ContentUnitRepository(database.contentUnitDao())
         classificationRepository = SessionClassificationRepository(database.sessionClassificationDao())
         promptRepository = ClassificationPromptRepository(database.classificationPromptDao())
+        classificationRuns = ClassificationRuns(sessionRunStore(), fakeEngines(), workQueue)
         csvExporter = SessionCsvExporter(
             contentUnitRepository = contentUnitRepository,
             classificationRepository = classificationRepository,
@@ -93,6 +100,37 @@ class SessionDetailViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private fun sessionRunStore() = SessionRunStore(database.sessionClassificationDao(), contentUnitRepository)
+
+    @Test
+    fun runsOnnxClassificationUnderTheModelFileName() = runBlocking {
+        withTimeout(10_000L) {
+            val session = sessionRepository.startSession(startedAtMillis = 1_700_000_000_000L)
+            File(modelDir, "mdeberta.onnx").writeBytes(byteArrayOf(1))
+            File(modelDir, "spm.model").writeBytes(byteArrayOf(1))
+            classifierManager.refreshStorage()
+            val viewModel = viewModels.track(SessionDetailViewModel(
+                sessionId = session.id,
+                sessionRepository = sessionRepository,
+                contentUnitRepository = contentUnitRepository,
+                classificationRepository = classificationRepository,
+                classificationRuns = classificationRuns,
+                classifierManager = classifierManager,
+                csvExporter = csvExporter,
+            ))
+
+            viewModel.runClassification()
+
+            val runId = workQueue.enqueuedRunIds.first { it.isNotEmpty() }.single()
+            val run = classificationRepository.getRun(runId)!!
+            assertEquals("mdeberta.onnx", run.modelName)
+            assertEquals(listOf("politics"), run.labels)
+
+            viewModel.cancelClassification()
+            assertEquals(session.id, workQueue.cancelledTargetIds.first { it.isNotEmpty() }.single())
+        }
+    }
+
     @Test
     fun exposesSessionUnitsThresholdFilteringAndSearchWithoutLabeling() = runBlocking {
         withTimeout(10_000L) {
@@ -108,54 +146,26 @@ class SessionDetailViewModelTest {
         )
         val units = contentUnitRepository.getContentUnitsForSession(session.id)
 
-        val runId = classificationRepository.createQueuedRun(
-            sessionId = session.id,
-            modelName = "mdeberta-v3-int8",
-            hypothesisTemplate = "This text is about {}.",
-            labels = listOf("politics"),
-            totalUnits = units.size,
+        sessionRunStore().insertCompletedRun(
+            targetId = session.id,
+            configuration = ClassifierConfiguration.ZeroShot(
+                modelName = "mdeberta-v3-int8",
+                candidateLabels = listOf("politics"),
+                hypothesisTemplate = "This text is about {}.",
+            ),
+            results = mapOf(
+                units[0].id to scores("politics" to 0.90f),
+                units[1].id to scores("politics" to 0.15f),
+                units[2].id to scores("politics" to 0.60f),
+            ),
         )
-        classificationRepository.markRunRunning(runId, units.size)
-        classificationRepository.recordUnitScores(
-            runId = runId,
-            sessionId = session.id,
-            contentUnitId = units[0].id,
-            scores = listOf(LabelScore("politics", 0.90f)),
-            processedUnitsCount = 1,
-        )
-        classificationRepository.recordUnitScores(
-            runId = runId,
-            sessionId = session.id,
-            contentUnitId = units[1].id,
-            scores = listOf(LabelScore("politics", 0.15f)),
-            processedUnitsCount = 2,
-        )
-        classificationRepository.recordUnitScores(
-            runId = runId,
-            sessionId = session.id,
-            contentUnitId = units[2].id,
-            scores = listOf(LabelScore("politics", 0.60f)),
-            processedUnitsCount = 3,
-        )
-        classificationRepository.markRunCompleted(runId, units.size, units.size)
-
-        val fakeScheduler = object : SessionClassificationWorkScheduler {
-            override suspend fun enqueueClassification(
-                sessionId: Long,
-                modelName: String,
-                candidateLabels: List<String>,
-                hypothesisTemplate: String,
-            ): Long = 0L
-
-            override suspend fun cancelClassification(sessionId: Long) = Unit
-        }
 
         val viewModel = viewModels.track(SessionDetailViewModel(
             sessionId = session.id,
             sessionRepository = sessionRepository,
             contentUnitRepository = contentUnitRepository,
             classificationRepository = classificationRepository,
-            workScheduler = fakeScheduler,
+            classificationRuns = classificationRuns,
             classifierManager = classifierManager,
             csvExporter = csvExporter,
         ))
@@ -215,33 +225,12 @@ class SessionDetailViewModelTest {
                 ),
             )
 
-            val enqueuedLlm = MutableStateFlow<List<Triple<Long, String, ClassificationPrompt>>>(emptyList())
-            val fakeScheduler = object : SessionClassificationWorkScheduler {
-                override suspend fun enqueueClassification(
-                    sessionId: Long,
-                    modelName: String,
-                    candidateLabels: List<String>,
-                    hypothesisTemplate: String,
-                ): Long = 0L
-
-                override suspend fun enqueueLlmClassification(
-                    sessionId: Long,
-                    modelName: String,
-                    prompt: ClassificationPrompt,
-                ): Long {
-                    enqueuedLlm.value = enqueuedLlm.value + Triple(sessionId, modelName, prompt)
-                    return 42L
-                }
-
-                override suspend fun cancelClassification(sessionId: Long) = Unit
-            }
-
             val viewModel = viewModels.track(SessionDetailViewModel(
                 sessionId = session.id,
                 sessionRepository = sessionRepository,
                 contentUnitRepository = contentUnitRepository,
                 classificationRepository = classificationRepository,
-                workScheduler = fakeScheduler,
+                classificationRuns = classificationRuns,
                 classifierManager = classifierManager,
                 csvExporter = csvExporter,
                 localLlmManager = localLlmManager,
@@ -258,7 +247,7 @@ class SessionDetailViewModelTest {
             viewModel.runClassification()
             val missingGguf = viewModel.uiState.first { it.classificationError != null }
             assertTrue(missingGguf.classificationError!!.contains(".gguf", ignoreCase = true))
-            assertTrue(enqueuedLlm.value.isEmpty())
+            assertTrue(workQueue.enqueuedRunIds.value.isEmpty())
 
             // Configure GGUF model -> launch Local LLM run
             File(llmModelDir, "qwen3-1.7b-q4.gguf").writeBytes(byteArrayOf(1, 2, 3))
@@ -266,50 +255,22 @@ class SessionDetailViewModelTest {
             viewModel.uiState.first { it.isLocalLlmConfigured }
             viewModel.selectPrompt(prompt.id)
             viewModel.runClassification()
-            enqueuedLlm.first { it.isNotEmpty() }
-            assertEquals(session.id, enqueuedLlm.value.single().first)
-            assertEquals("qwen3-1.7b-q4.gguf", enqueuedLlm.value.single().second)
-            assertEquals(prompt.id, enqueuedLlm.value.single().third.id)
+            val requestedRunId = workQueue.enqueuedRunIds.first { it.isNotEmpty() }.single()
+            val requestedRun = classificationRepository.getRun(requestedRunId)!!
+            assertEquals(session.id, requestedRun.sessionId)
+            assertEquals("qwen3-1.7b-q4.gguf", requestedRun.modelName)
+            assertEquals(prompt.id, requestedRun.promptId)
 
             // Persist a completed Local LLM session run with valid + invalid predictions
-            val runId = classificationRepository.createQueuedLlmRun(
-                sessionId = session.id,
-                modelName = "qwen3-1.7b-q4.gguf",
-                prompt = prompt,
-                totalUnits = units.size,
+            val runId = sessionRunStore().insertCompletedRun(
+                targetId = session.id,
+                configuration = ClassifierConfiguration.LocalLlm("qwen3-1.7b-q4.gguf", prompt),
+                results = mapOf(
+                    units[0].id to prediction("1", "politics"),
+                    units[1].id to prediction("2", "non-political"),
+                    units[2].id to prediction(null, null, rawOutput = "uncertain"),
+                ),
             )
-            classificationRepository.markRunRunning(runId, units.size)
-            classificationRepository.recordUnitLlmPrediction(
-                runId = runId,
-                sessionId = session.id,
-                contentUnitId = units[0].id,
-                predictedCode = "1",
-                predictedLabel = "politics",
-                rawOutput = "1",
-                parseStatus = LlmParseStatus.VALID,
-                processedUnitsCount = 1,
-            )
-            classificationRepository.recordUnitLlmPrediction(
-                runId = runId,
-                sessionId = session.id,
-                contentUnitId = units[1].id,
-                predictedCode = "2",
-                predictedLabel = "non-political",
-                rawOutput = "2",
-                parseStatus = LlmParseStatus.VALID,
-                processedUnitsCount = 2,
-            )
-            classificationRepository.recordUnitLlmPrediction(
-                runId = runId,
-                sessionId = session.id,
-                contentUnitId = units[2].id,
-                predictedCode = null,
-                predictedLabel = null,
-                rawOutput = "uncertain",
-                parseStatus = LlmParseStatus.INVALID_OUTPUT,
-                processedUnitsCount = 3,
-            )
-            classificationRepository.markRunCompleted(runId, units.size, units.size)
 
             val llmState = viewModel.uiState.first { it.latestRun?.id == runId && it.scoredUnitCount == 3 }
             assertTrue(llmState.isLatestRunLlm)
