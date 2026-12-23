@@ -22,7 +22,7 @@ To download and push directly to a connected Android device's `Downloads` folder
 
 1. Copy the `.gguf` file to your Android device's `Downloads` folder (via USB, `--push-adb`, or AirDrop/Nearby Share).
 2. Open the app and go to **Model** -> **Local LLM**.
-3. Tap **Import GGUF Model** and pick the `.gguf` file using Android's system file picker (SAF).
+3. On the **Local GGUF Model** card, tap **Import** (or **Replace** if a model is already imported) and pick the `.gguf` file using Android's system file picker (SAF).
    - The app copies the model into its local external storage (`Android/data/com.screen.classifier/files/llm_models/`), replacing any previously imported `.gguf` file.
    - No network permission is ever requested or used.
 
