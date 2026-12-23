@@ -1,23 +1,21 @@
 # TODO
 
-Updated 2026-12-23, after PR #56 (fast local LLM classification with d1-2B) was merged.
+Updated 2026-12-23, after the foreground work prototype for #57.
 
 ## Plan
 
 The open work, in the recommended order. Details are in the linked issues and in the numbered items below. The item numbers are not the order: issues refer to them, so they stay as they are.
 
-1. **Prototype for #57 on a Pixel 10.** Find out whether foreground work really speeds up a local LLM run while the app is off screen. This is not known yet, and steps 5 and 6 depend on it. See [Testing on a phone](#testing-on-a-phone).
-2. **Item 3: Session CSV export.** Sessions classified with the local LLM export blank labels, which affects study data.
+1. **Done: prototype for #57 on a Pixel 10.** Foreground work meets the target: 21 texts take 15 to 16 s off screen, and about 33 to 39 s later in a long run with the phone locked. Results and open points are [on #57](https://github.com/nicoruizgio/2classifier/issues/57#issuecomment-8008346892). The code is on the branch `prototype/57-foreground-work`, not for main.
+2. **Item 3: Session CSV export.** Sessions classified with the local LLM export blank labels, which affects study data. This is next.
 3. **#58: emoji reach Qwen3 and other generative models in the wrong encoding.** A small fix. Do it before comparing models on Instagram captions.
 4. **Item 1: move Evaluation Datasets onto `ClassificationRuns`.** The largest task. Do it before the full fix for #57 and before #59, so each is built only once.
-5. **#57 and item 2: run classification as foreground work.** Then repeat the background check and post the result on #53. The target is under 40 s for 21 texts.
+5. **#57 and item 2: run classification as foreground work.** Then repeat the background check and post the result on #53. The target is under 40 s for 21 texts. Include a long run with the phone locked, where the margin is small.
 6. **#54: make d1-2B the default model.** Blocked by #53. Afterwards, close the spec, #42.
 7. **#59 and item 4.** #59: replacing the ONNX model during a run can mix two models.
 8. **Item 5: other refactoring ideas.** Optional. Each needs its design agreed first.
 
 **For the maintainer, before step 6:** label some of your own captured posts and evaluate d1-2B on them. The accuracy in `docs/local-llm-performance-report.md` was measured on encyclopedia and news sentences, not on Instagram captions.
-
-**Decision needed if step 1 shows no gain:** accept the current background speed (107 s for 21 texts), which would let #53 close and #54 start, or look for another fix.
 
 Items 3 and 4 and #59 are likely bugs, found by reading the code and not reproduced yet.
 
@@ -64,7 +62,12 @@ Local LLM runs are also about 13 times slower off screen, because Android keeps 
 
 **To reproduce:** run a local LLM classification that takes more than 10 minutes on a device, and check that it stops and resumes.
 
-**Possible fix:** run the workers as foreground work with a progress notification. This needs a foreground service type and permission, and newer Android versions limit some types. Easier after item 1, because it can then be built once.
+**Fix:** run the workers as foreground work with a progress notification. The prototype for #57 showed that this works: a run of almost 12 minutes was not stopped. Do it after item 1, so it is built once.
+
+**To handle:**
+
+- A job that Android restarts while the app is off screen is not allowed to become foreground work again (`ForegroundServiceStartNotAllowedException`). It continues at the slow background speed.
+- The prototype used the `specialUse` service type, because `dataSync` has a daily time limit on Android 15 and later. Google Play asks for a justification for `specialUse`.
 
 ## 3. Session CSV export leaves out local LLM predictions
 
@@ -72,7 +75,9 @@ Local LLM runs are also about 13 times slower off screen, because Android keeps 
 
 **To reproduce:** classify a Session with the local LLM, export it as CSV, and check `predicted_labels`.
 
-**Possible fix:** also read the latest run's local LLM predictions. `getLatestLlmPredictionsForSession` and `getLatestLlmPredictionsForAllSessions` already exist in `SessionClassificationRepository` but nothing calls them. Decide what `scores` should contain for a local LLM run: d1-2B predictions have `classProbabilities`, those of generative models have none.
+**Possible fix:** also read the latest run's local LLM predictions. `getLatestLlmPredictionsForSession` and `getLatestLlmPredictionsForAllSessions` already exist in `SessionClassificationRepository` but nothing calls them.
+
+**Suggested content of `scores`, to confirm before starting:** the `classProbabilities` for d1-2B, and blank for generative models, which have none.
 
 **Tests:** export a Session classified by the local LLM without passing `metadataByUnitId`. No current test does this.
 
