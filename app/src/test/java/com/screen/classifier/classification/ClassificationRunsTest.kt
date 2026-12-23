@@ -5,8 +5,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.screen.classifier.classifier.LabelScore
 import com.screen.classifier.classifier.LocalLlmGenerationResult
-import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.ZeroShotClassificationResult
+import com.screen.classifier.classifier.generativeLlm
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.domain.ParsedContentUnit
 import com.screen.classifier.data.SessionRepository
@@ -390,11 +390,13 @@ class ClassificationRunsTest(
         },
         loadLocalLlm = {
             onLoad()
-            loadError?.let { Result.failure(it) } ?: Result.success(LocalLlmStatus.Loaded(installedModel, 2048))
-        },
-        generateLocalLlm = { input, _, _ ->
-            classified(UNITS.first { it in input.unitSuffix })
-            LocalLlmGenerationResult.Success("1")
+            loadError?.let { Result.failure(it) }
+                ?: Result.success(
+                    generativeLlm(installedModel) { input, _, _ ->
+                        classified(UNITS.first { it in input.unitSuffix })
+                        LocalLlmGenerationResult.Success("1")
+                    },
+                )
         },
     )
 

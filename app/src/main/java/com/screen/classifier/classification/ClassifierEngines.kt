@@ -1,17 +1,17 @@
 package com.screen.classifier.classification
 
+import com.screen.classifier.classifier.BoundLocalLlm
 import com.screen.classifier.classifier.ClassifierManager
-import com.screen.classifier.classifier.GbnfGrammarBuilder
 import com.screen.classifier.classifier.LocalLlmBatchClassifier
-import com.screen.classifier.classifier.LocalLlmGenerateFn
-import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmManager
-import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.ZeroShotClassifyFn
+import com.screen.classifier.coroutines.runCatchingCancellable
 
 /** A classifier ready to classify the units of one run. */
 class PreparedClassifier(
     val modelName: String,
+    /** When the model file was imported. Null for ONNX, whose runs are checked by name only. */
+    val modelImportedAtMillis: Long?,
     /** A failure ends the run. An error that concerns only this unit is part of its result instead. */
     val classify: suspend (text: String) -> Result<UnitResult>,
 )
@@ -20,8 +20,7 @@ class PreparedClassifier(
 class ClassifierEngines(
     private val currentZeroShotModelName: () -> String?,
     private val classifyZeroShot: ZeroShotClassifyFn,
-    private val loadLocalLlm: suspend () -> Result<LocalLlmStatus.Loaded>,
-    private val generateLocalLlm: LocalLlmGenerateFn,
+    private val loadLocalLlm: suspend () -> Result<BoundLocalLlm>,
 ) {
     constructor(classifierManager: ClassifierManager, localLlmManager: LocalLlmManager) : this(
         currentZeroShotModelName = { classifierManager.modelStore.snapshot.value.onnxModel?.name },
@@ -29,7 +28,6 @@ class ClassifierEngines(
             classifierManager.classify(text, candidateLabels, hypothesisTemplate)
         },
         loadLocalLlm = { localLlmManager.ensureModelLoaded() },
-        generateLocalLlm = { input, grammar, options -> localLlmManager.generate(input, grammar, options) },
     )
 
     suspend fun prepare(configuration: ClassifierConfiguration): Result<PreparedClassifier> =
@@ -44,7 +42,10 @@ class ClassifierEngines(
             return Result.failure(IllegalStateException("At least one candidate label is required."))
         }
         return Result.success(
-            PreparedClassifier(currentZeroShotModelName() ?: configuration.modelName) { text ->
+            PreparedClassifier(
+                modelName = currentZeroShotModelName() ?: configuration.modelName,
+                modelImportedAtMillis = null,
+            ) { text ->
                 classifyZeroShot(text, configuration.candidateLabels, configuration.hypothesisTemplate)
                     .map { UnitResult.Scores(it.scores) }
             },
@@ -57,20 +58,24 @@ class ClassifierEngines(
         if (configuration.classes.isEmpty()) {
             return Result.failure(IllegalStateException("Classification Prompt has no output classes."))
         }
-        val loaded = loadLocalLlm().getOrElse { return Result.failure(it) }
-        val grammar = GbnfGrammarBuilder.buildFromClasses(configuration.classes)
-        val options = LocalLlmGenerationOptions(contextSize = loaded.contextSize)
+        val model = loadLocalLlm().getOrElse { return Result.failure(it) }
+        LocalLlmBatchClassifier.findPromptProblem(model.kind, configuration.classes)
+            ?.let { return Result.failure(IllegalStateException(it)) }
         return Result.success(
-            PreparedClassifier(loaded.modelName.ifBlank { configuration.modelName }) { text ->
-                val classification = LocalLlmBatchClassifier.classifyUnit(
-                    instructions = configuration.instructions,
-                    classes = configuration.classes,
-                    contentUnitText = text,
-                    gbnfGrammar = grammar,
-                    generate = generateLocalLlm,
-                    options = options,
-                )
-                Result.success(UnitResult.Prediction(classification))
+            PreparedClassifier(
+                modelName = model.modelName.ifBlank { configuration.modelName },
+                modelImportedAtMillis = model.importedAtMillis,
+            ) { text ->
+                runCatchingCancellable {
+                    UnitResult.Prediction(
+                        LocalLlmBatchClassifier.classifyUnit(
+                            instructions = configuration.instructions,
+                            classes = configuration.classes,
+                            contentUnitText = text,
+                            model = model,
+                        ),
+                    )
+                }
             },
         )
     }

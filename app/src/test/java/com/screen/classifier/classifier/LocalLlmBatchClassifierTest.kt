@@ -21,7 +21,7 @@ class LocalLlmBatchClassifierTest {
         val capturedInputs = mutableListOf<LocalLlmPromptInput>()
         val capturedGrammars = mutableListOf<String?>()
 
-        val generate: LocalLlmGenerateFn = { input, grammar, _ ->
+        val model = generativeLlm { input, grammar, _ ->
             capturedInputs += input
             capturedGrammars += grammar
             if (input.unitSuffix.contains("Parliament")) {
@@ -31,20 +31,17 @@ class LocalLlmBatchClassifierTest {
             }
         }
 
-        val grammar = GbnfGrammarBuilder.buildFromClasses(binaryClasses)
         val first = LocalLlmBatchClassifier.classifyUnit(
             instructions = "Classify Instagram posts.",
             classes = binaryClasses,
             contentUnitText = "Parliament votes on new budget.",
-            gbnfGrammar = grammar,
-            generate = generate,
+            model = model,
         )
         val second = LocalLlmBatchClassifier.classifyUnit(
             instructions = "Classify Instagram posts.",
             classes = binaryClasses,
             contentUnitText = "Homemade pasta recipe.",
-            gbnfGrammar = grammar,
-            generate = generate,
+            model = model,
         )
 
         assertEquals(LlmParseStatus.VALID, first.parseStatus)
@@ -62,6 +59,7 @@ class LocalLlmBatchClassifierTest {
         assertEquals(capturedInputs[0].promptPrefix, capturedInputs[1].promptPrefix)
         assertTrue(capturedInputs[0].promptPrefix.isNotEmpty())
         assertTrue(capturedInputs[0].trailingCue.contains("<|im_start|>assistant"))
+        val grammar = "root ::= \"1\" | \"2\""
         assertEquals(listOf(grammar, grammar), capturedGrammars)
     }
 
@@ -74,12 +72,7 @@ class LocalLlmBatchClassifierTest {
             instructions = "Classify political posts.",
             classes = binaryClasses,
             contentUnitText = hugeUnitText,
-            gbnfGrammar = GbnfGrammarBuilder.buildFromClasses(binaryClasses),
-            options = LocalLlmGenerationOptions(
-                maxTokens = 16,
-                contextSize = 256,
-            ),
-            generate = { input, _, _ ->
+            model = generativeLlm(contextSize = 256) { input, _, _ ->
                 capturedInput = input
                 LocalLlmGenerationResult.Success(rawOutput = "2")
             },
@@ -96,14 +89,11 @@ class LocalLlmBatchClassifierTest {
 
     @Test
     fun recordsInvalidOutputAndInferenceErrorWithoutThrowing() = runTest {
-        val grammar = GbnfGrammarBuilder.buildFromClasses(binaryClasses)
-
         val invalid = LocalLlmBatchClassifier.classifyUnit(
             instructions = "Classify posts.",
             classes = binaryClasses,
             contentUnitText = "Ambiguous text",
-            gbnfGrammar = grammar,
-            generate = { _, _, _ -> LocalLlmGenerationResult.Success(rawOutput = "maybe") },
+            model = generativeLlm { _, _, _ -> LocalLlmGenerationResult.Success(rawOutput = "maybe") },
         )
         assertEquals(LlmParseStatus.INVALID_OUTPUT, invalid.parseStatus)
         assertNull(invalid.predictedCode)
@@ -114,8 +104,7 @@ class LocalLlmBatchClassifierTest {
             instructions = "Classify posts.",
             classes = binaryClasses,
             contentUnitText = "Error text",
-            gbnfGrammar = grammar,
-            generate = { _, _, _ -> LocalLlmGenerationResult.Failure("llama_decode failed (-1)") },
+            model = generativeLlm { _, _, _ -> LocalLlmGenerationResult.Failure("llama_decode failed (-1)") },
         )
         assertEquals(LlmParseStatus.INFERENCE_ERROR, failure.parseStatus)
         assertNull(failure.predictedCode)
@@ -126,8 +115,7 @@ class LocalLlmBatchClassifierTest {
             instructions = "Classify posts.",
             classes = binaryClasses,
             contentUnitText = "Crash text",
-            gbnfGrammar = grammar,
-            generate = { _, _, _ -> throw IllegalStateException("JNI fault") },
+            model = generativeLlm { _, _, _ -> throw IllegalStateException("JNI fault") },
         )
         assertEquals(LlmParseStatus.INFERENCE_ERROR, thrown.parseStatus)
         assertNull(thrown.predictedCode)
@@ -143,8 +131,7 @@ class LocalLlmBatchClassifierTest {
                 instructions = "Classify posts.",
                 classes = binaryClasses,
                 contentUnitText = "Cancel me",
-                gbnfGrammar = GbnfGrammarBuilder.buildFromClasses(binaryClasses),
-                generate = { _, _, _ -> throw CancellationException("cancelled") },
+                model = generativeLlm { _, _, _ -> throw CancellationException("cancelled") },
             )
         } catch (_: CancellationException) {
             caught = true

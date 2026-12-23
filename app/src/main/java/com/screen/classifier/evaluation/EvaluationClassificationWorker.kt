@@ -5,9 +5,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.screen.classifier.ClassifierApplication
-import com.screen.classifier.classifier.LocalLlmGenerateFn
-import com.screen.classifier.classifier.LocalLlmGenerationOptions
-import com.screen.classifier.classifier.LocalLlmStatus
+import com.screen.classifier.classifier.LocalLlmModel
 import com.screen.classifier.classifier.ZeroShotClassifyFn
 import com.screen.classifier.coroutines.ActiveWork
 import com.screen.classifier.data.ClassificationPromptRepository
@@ -20,9 +18,8 @@ data class EvaluationWorkerDependencies(
     val repository: EvaluationDatasetRepository,
     val classifyUnit: ZeroShotClassifyFn,
     val promptRepository: ClassificationPromptRepository? = null,
-    val generateLlm: LocalLlmGenerateFn? = null,
-    val llmContextSize: Int = LocalLlmGenerationOptions.DEFAULT_CONTEXT_SIZE,
-    val prepareLlm: (suspend () -> Result<LocalLlmStatus.Loaded>)? = null,
+    /** Gives the model for one run. */
+    val prepareLlm: (suspend () -> Result<LocalLlmModel>)? = null,
     val clock: Clock = SystemClock,
 )
 
@@ -97,41 +94,31 @@ class EvaluationClassificationWorker(
                     )
                 }
 
-                var effectiveModelName = inputData.getString(KEY_MODEL_NAME)
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: EvaluationDatasetRepository.DEFAULT_LLM_MODEL_NAME
-                var effectiveContextSize = deps.llmContextSize
-
-                val prepareLlm = deps.prepareLlm
-                if (prepareLlm != null) {
-                    val loadedResult = prepareLlm()
-                    val loaded = loadedResult.getOrElse { err ->
-                        val message = err.message?.takeIf { it.isNotBlank() }
-                            ?: "Failed to load local LLM model."
-                        deps.repository.markFailed(datasetId, 0, message)
-                        return Result.failure(
-                            workDataOf(
-                                KEY_DATASET_ID to datasetId,
-                                KEY_ERROR_MESSAGE to message,
-                            ),
-                        )
-                    }
-                    effectiveModelName = loaded.modelName.ifBlank { effectiveModelName }
-                    effectiveContextSize = loaded.contextSize
+                val model = deps.prepareLlm?.invoke()?.getOrElse { err ->
+                    val message = err.message?.takeIf { it.isNotBlank() }
+                        ?: "Failed to load local LLM model."
+                    deps.repository.markFailed(datasetId, 0, message)
+                    return Result.failure(
+                        workDataOf(
+                            KEY_DATASET_ID to datasetId,
+                            KEY_ERROR_MESSAGE to message,
+                        ),
+                    )
                 }
+                val modelName = model?.modelName?.takeIf { it.isNotBlank() }
+                    ?: inputData.getString(KEY_MODEL_NAME)?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: EvaluationDatasetRepository.DEFAULT_LLM_MODEL_NAME
 
                 val runner = EvaluationClassificationRunner(
                     repository = deps.repository,
                     classifyUnit = deps.classifyUnit,
-                    generateLlm = deps.generateLlm,
-                    llmContextSize = effectiveContextSize,
+                    localLlm = model,
                     clock = deps.clock,
                 )
                 runner.runLlm(
                     datasetId = datasetId,
                     prompt = prompt,
-                    modelName = effectiveModelName,
+                    modelName = modelName,
                     onProgress = { completed, total ->
                         setProgress(
                             workDataOf(
@@ -199,13 +186,6 @@ class EvaluationClassificationWorker(
                     )
                 },
                 promptRepository = app.classificationPromptRepository,
-                generateLlm = { input, grammar, options ->
-                    app.localLlmManager.generate(
-                        input = input,
-                        gbnfGrammar = grammar,
-                        options = options,
-                    )
-                },
                 prepareLlm = { app.localLlmManager.ensureModelLoaded() },
             )
         }

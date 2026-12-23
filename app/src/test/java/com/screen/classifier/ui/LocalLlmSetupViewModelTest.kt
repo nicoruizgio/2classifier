@@ -5,15 +5,20 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.screen.classifier.classifier.FakeDecisionEngine
+import com.screen.classifier.classifier.LocalLlmDecisionResult
 import com.screen.classifier.classifier.LocalLlmEngine
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmGenerationResult
 import com.screen.classifier.classifier.LocalLlmManager
 import com.screen.classifier.classifier.LocalLlmModelStore
+import com.screen.classifier.classifier.LocalLlmModelKind
 import com.screen.classifier.classifier.LocalLlmPromptInput
 import com.screen.classifier.classifier.LocalLlmStatus
+import com.screen.classifier.classifier.decided
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.local.AppDatabase
+import com.screen.classifier.domain.ClassProbability
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +28,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -222,36 +228,125 @@ class LocalLlmSetupViewModelTest {
     }
 
     @Test
-    fun promptEditorUpdatesLiveRenderedPreviewAsInstructionsAndClassesChange() = runBlocking {
+    fun promptPreviewShowsTheDecisionFormatWhenNoModelIsLoaded() = runBlocking {
         withTimeout(10_000L) {
-            val manager = LocalLlmManager(modelStore = modelStore)
-            val viewModel = createViewModel(manager)
+            val viewModel = createViewModel(LocalLlmManager(modelStore = modelStore))
+            assertNull(viewModel.uiState.first().editorPromptPreview)
 
-            viewModel.openCreatePromptEditor()
-            viewModel.updateEditorInstructions("Classify the sentiment of this caption.")
-            viewModel.updateEditorClassLabel(0, "positive")
-            viewModel.updateEditorClassCode(0, "P")
-            viewModel.updateEditorClassLabel(1, "negative")
-            viewModel.updateEditorClassCode(1, "N")
+            viewModel.openSentimentEditor()
 
-            val defaultPreview = viewModel.uiState.first { state ->
-                val preview = state.editor?.liveRenderedPreview
-                preview != null &&
-                    preview.contains("positive -> P") &&
-                    preview.contains("negative -> N")
-            }.editor!!.liveRenderedPreview
-            assertTrue(defaultPreview.contains("Classify the sentiment of this caption."))
-            assertTrue(defaultPreview.contains("Text to classify:"))
-            assertTrue(defaultPreview.contains("<think>\n\n</think>"))
+            viewModel.awaitPreview(SENTIMENT_DECISION_PREVIEW)
 
-            // Switch to explicit {{text}} placeholder -> preview substitutes sample text inline
-            viewModel.updateEditorInstructions("Analyze this post: {{text}} and pick a code.")
-            val placeholderPreview = viewModel.uiState.first {
-                it.editor?.liveRenderedPreview?.contains("Analyze this post: ") == true
-            }.editor!!.liveRenderedPreview
-            assertFalse(placeholderPreview.contains("{{text}}"))
-            assertTrue(placeholderPreview.contains("Text to classify."))
+            // The preview follows the edits
+            viewModel.updateEditorInstructions("Is {{text}} positive?")
+            viewModel.awaitPreview(
+                SENTIMENT_DECISION_PREVIEW.replace("Classify the sentiment.", "Is the text above positive?"),
+            )
         }
+    }
+
+    @Test
+    fun promptPreviewFollowsTheLoadedModelWhileTheEditorIsOpen() = runBlocking {
+        withTimeout(10_000L) {
+            importFakeModel()
+            var nextEngine: LocalLlmEngine = FakeLocalLlmEngine(modelName = "Qwen3.gguf")
+            val viewModel = createViewModel(LocalLlmManager(modelStore = modelStore, loader = { _, _ -> nextEngine }))
+            viewModel.openSentimentEditor()
+
+            viewModel.loadModel()
+            viewModel.awaitPreview(SENTIMENT_GENERATIVE_PREVIEW)
+
+            nextEngine = FakeDecisionEngine { _, _ -> decided(0.9f, 0.1f) }
+            viewModel.loadModel()
+            viewModel.uiState.first {
+                (it.llmStatus as? LocalLlmStatus.Loaded)?.kind == LocalLlmModelKind.DECISION &&
+                    it.editorPromptPreview == SENTIMENT_DECISION_PREVIEW
+            }
+
+            nextEngine = FakeLocalLlmEngine(modelName = "Qwen3.gguf")
+            viewModel.loadModel()
+            viewModel.awaitPreview(SENTIMENT_GENERATIVE_PREVIEW)
+
+            viewModel.unloadModel()
+            viewModel.awaitPreview(SENTIMENT_DECISION_PREVIEW)
+        }
+    }
+
+    @Test
+    fun promptPreviewIsWhatTheModelReadsForTheSampleText() = runBlocking {
+        withTimeout(10_000L) {
+            importFakeModel()
+            val decisionEngine = FakeDecisionEngine { _, _ -> decided(0.9f, 0.1f) }
+            val generativeEngine = FakeLocalLlmEngine(
+                modelName = "Qwen3.gguf",
+                onGenerate = { _, _, _ -> LocalLlmGenerationResult.Success(rawOutput = "P") },
+            )
+            var nextEngine: LocalLlmEngine = decisionEngine
+            val viewModel = createViewModel(LocalLlmManager(modelStore = modelStore, loader = { _, _ -> nextEngine }))
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Sentiment",
+                    instructions = "Classify the sentiment.",
+                    classes = listOf(
+                        ClassificationPromptClass(label = "very_positive", code = "P"),
+                        ClassificationPromptClass(label = "negative", code = "N"),
+                    ),
+                ),
+            )
+            viewModel.uiState.first { it.selectedTestPromptId == prompt.id }
+            viewModel.openEditPromptEditor(prompt)
+            viewModel.updateTestText("Text to classify.")
+
+            viewModel.loadModel()
+            viewModel.awaitPreview(SENTIMENT_DECISION_PREVIEW)
+            viewModel.runAdHocTest()
+            viewModel.uiState.first { !it.isRunningTest && it.lastTestResult != null }
+            assertEquals(listOf(SENTIMENT_DECISION_PREVIEW), decisionEngine.prompts)
+
+            nextEngine = generativeEngine
+            viewModel.loadModel()
+            viewModel.awaitPreview(SENTIMENT_GENERATIVE_PREVIEW)
+            viewModel.runAdHocTest()
+            viewModel.uiState.first { !it.isRunningTest && generativeEngine.calls.isNotEmpty() }
+            assertEquals(
+                listOf(SENTIMENT_GENERATIVE_PREVIEW),
+                generativeEngine.calls.map { (input, _, _) -> input.fullPrompt },
+            )
+        }
+    }
+
+    @Test
+    fun promptPreviewSaysWhyAPromptCannotBeRead() = runBlocking {
+        withTimeout(10_000L) {
+            val viewModel = createViewModel(LocalLlmManager(modelStore = modelStore))
+            viewModel.openCreatePromptEditor()
+
+            repeat(25) { viewModel.addEditorClassRow() }
+
+            viewModel.awaitPreview("A decision model can choose between at most 26 classes, not 27.")
+        }
+    }
+
+    private fun importFakeModel() {
+        modelStore.importStream(
+            input = ByteArrayInputStream("GGUF_FAKE_BYTES".toByteArray()),
+            targetFileName = "model.gguf",
+        )
+    }
+
+    private fun LocalLlmSetupViewModel.openSentimentEditor() {
+        openCreatePromptEditor()
+        updateEditorInstructions("Classify the sentiment.")
+        updateEditorClassLabel(0, "very_positive")
+        updateEditorClassCode(0, "P")
+        updateEditorClassLabel(1, "negative")
+        updateEditorClassCode(1, "N")
+    }
+
+    /** Fails with both texts when the preview does not become [expected]. */
+    private suspend fun LocalLlmSetupViewModel.awaitPreview(expected: String) {
+        withTimeoutOrNull(2_000L) { uiState.first { it.editorPromptPreview == expected } }
+            ?: assertEquals(expected, uiState.first().editorPromptPreview)
     }
 
     @Test
@@ -301,6 +396,7 @@ class LocalLlmSetupViewModelTest {
             assertEquals("1", parsed.code)
             assertEquals(" 1\n", parsed.rawOutput)
             assertFalse(parsed.truncated)
+            assertEquals(emptyList<ClassProbability>(), parsed.classProbabilities)
 
             // Verify engine seam received rendered prompt + trailingCue + GBNF grammar
             assertEquals(1, fakeEngine.calls.size)
@@ -376,12 +472,168 @@ class LocalLlmSetupViewModelTest {
         }
     }
 
+    @Test
+    fun adHocTestShortensLongTextAsARunDoesAndSaysSo() = runBlocking {
+        withTimeout(10_000L) {
+            modelStore.importStream(
+                input = ByteArrayInputStream("GGUF_FAKE_BYTES".toByteArray()),
+                targetFileName = "Qwen3-1.7B-Q4_K_M.gguf",
+            )
+            var rawOutput = "1"
+            lateinit var fakeEngine: FakeLocalLlmEngine
+            val manager = LocalLlmManager(
+                modelStore = modelStore,
+                defaultContextSize = 256,
+                loader = { ggufFile, contextSize ->
+                    FakeLocalLlmEngine(
+                        modelName = ggufFile.name,
+                        contextSize = contextSize,
+                        onGenerate = { _, _, _ ->
+                            LocalLlmGenerationResult.Success(rawOutput = rawOutput, truncated = false)
+                        },
+                    ).also { fakeEngine = it }
+                },
+            )
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Political Binary",
+                    instructions = "Decide if this Instagram post is political.",
+                    classes = listOf(
+                        ClassificationPromptClass(label = "political", code = "1"),
+                        ClassificationPromptClass(label = "non-political", code = "2"),
+                    ),
+                ),
+            )
+            val viewModel = createViewModel(manager)
+            viewModel.uiState.first { it.selectedTestPromptId == prompt.id }
+            val longText = "parliament ".repeat(1_000).trim()
+
+            viewModel.updateTestText(longText)
+            viewModel.runAdHocTest()
+
+            val parsed = viewModel.uiState.first { !it.isRunningTest && it.lastTestResult != null }
+                .lastTestResult as LocalLlmAdHocTestResult.Parsed
+            assertEquals("political", parsed.label)
+            assertTrue(parsed.truncated)
+            val (input, _, options) = fakeEngine.calls.single()
+            assertTrue(input.unitSuffix.length < longText.length)
+            assertTrue(input.unitSuffix.startsWith("parliament parliament"))
+            assertTrue(input.unitSuffix.endsWith("..."))
+            assertTrue(input.promptPrefix.contains("Decide if this Instagram post is political."))
+            assertEquals(256, options.contextSize)
+
+            // An invalid answer to shortened text says so too
+            rawOutput = "maybe"
+            viewModel.runAdHocTest()
+            val invalid = viewModel.uiState.first {
+                !it.isRunningTest && it.lastTestResult is LocalLlmAdHocTestResult.InvalidOutput
+            }.lastTestResult as LocalLlmAdHocTestResult.InvalidOutput
+            assertEquals("maybe", invalid.rawOutput)
+            assertTrue(invalid.truncated)
+        }
+    }
+
+    @Test
+    fun adHocTestAsksADecisionModelAsARunDoes() = runBlocking {
+        withTimeout(10_000L) {
+            modelStore.importStream(
+                input = ByteArrayInputStream("GGUF_FAKE_BYTES".toByteArray()),
+                targetFileName = "d1-2B-Q4_0.gguf",
+            )
+            val manager = LocalLlmManager(
+                modelStore = modelStore,
+                loader = { _, _ -> FakeDecisionEngine { _, _ -> decided(0.2f, 0.8f) } },
+            )
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Political Binary",
+                    instructions = "Decide if this Instagram post is political.",
+                    classes = listOf(
+                        ClassificationPromptClass(label = "political", code = "1"),
+                        ClassificationPromptClass(label = "non-political", code = "2"),
+                    ),
+                ),
+            )
+            val viewModel = createViewModel(manager)
+            viewModel.uiState.first { it.selectedTestPromptId == prompt.id }
+
+            viewModel.updateTestText("Great coffee today!")
+            viewModel.runAdHocTest()
+
+            val parsed = viewModel.uiState.first { !it.isRunningTest && it.lastTestResult != null }
+                .lastTestResult as LocalLlmAdHocTestResult.Parsed
+            assertEquals("non-political", parsed.label)
+            assertEquals("2", parsed.code)
+            assertEquals(
+                listOf(ClassProbability("political", "1", 0.2f), ClassProbability("non-political", "2", 0.8f)),
+                parsed.classProbabilities,
+            )
+        }
+    }
+
+    @Test
+    fun adHocTestShowsThatADecisionModelCannotUseMoreThan26Classes() = runBlocking {
+        withTimeout(10_000L) {
+            modelStore.importStream(
+                input = ByteArrayInputStream("GGUF_FAKE_BYTES".toByteArray()),
+                targetFileName = "d1-2B-Q4_0.gguf",
+            )
+            val manager = LocalLlmManager(
+                modelStore = modelStore,
+                loader = { _, _ -> FakeDecisionEngine { _, _ -> error("Not used") } },
+            )
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Many classes",
+                    instructions = "Choose one.",
+                    classes = List(27) { ClassificationPromptClass(label = "class $it", code = "$it") },
+                ),
+            )
+            val viewModel = createViewModel(manager)
+            viewModel.uiState.first { it.selectedTestPromptId == prompt.id }
+
+            viewModel.updateTestText("Great coffee today!")
+            viewModel.runAdHocTest()
+
+            val error = viewModel.uiState.first { !it.isRunningTest && it.lastTestResult != null }
+                .lastTestResult as LocalLlmAdHocTestResult.Error
+            assertEquals("A decision model can choose between at most 26 classes, not 27.", error.message)
+        }
+    }
+
+    @Test
+    fun adHocTestShowsWhyTheModelCouldNotLoad() = runBlocking {
+        withTimeout(10_000L) {
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Sentiment",
+                    instructions = "Classify sentiment.",
+                    classes = listOf(
+                        ClassificationPromptClass(label = "positive", code = "A"),
+                        ClassificationPromptClass(label = "negative", code = "B"),
+                    ),
+                ),
+            )
+            val viewModel = createViewModel(LocalLlmManager(modelStore = modelStore))
+            viewModel.uiState.first { it.selectedTestPromptId == prompt.id }
+
+            viewModel.updateTestText("Great coffee today!")
+            viewModel.runAdHocTest()
+
+            val error = viewModel.uiState.first { !it.isRunningTest && it.lastTestResult != null }
+                .lastTestResult as LocalLlmAdHocTestResult.Error
+            assertEquals("Sentiment", error.promptName)
+            assertEquals("Import a .gguf local LLM model file first.", error.message)
+        }
+    }
+
     private class FakeLocalLlmEngine(
         override val modelName: String,
         override val contextSize: Int = LocalLlmGenerationOptions.DEFAULT_CONTEXT_SIZE,
         private val onGenerate: (LocalLlmPromptInput, String?, LocalLlmGenerationOptions) -> LocalLlmGenerationResult =
             { _, _, _ -> LocalLlmGenerationResult.Success(rawOutput = "1") },
     ) : LocalLlmEngine {
+        override val kind = LocalLlmModelKind.GENERATIVE
 
         val calls = mutableListOf<Triple<LocalLlmPromptInput, String?, LocalLlmGenerationOptions>>()
 
@@ -394,6 +646,24 @@ class LocalLlmSetupViewModelTest {
             return onGenerate(input, gbnfGrammar, options)
         }
 
+        override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+            error("Not used")
+
         override fun close() = Unit
+    }
+
+    private companion object {
+        const val SENTIMENT_DECISION_PREVIEW =
+            "<|startoftext|><|im_start|>user\nText to classify.\n\n\n" +
+                "QUESTION:\nClassify the sentiment.\n\n" +
+                "Options:\nA very positive\nB negative\n\n" +
+                "Reply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>"
+
+        const val SENTIMENT_GENERATIVE_PREVIEW =
+            "<|im_start|>system\nClassify the sentiment.\n\n" +
+                "Output codes:\n- very_positive -> P\n- negative -> N\n" +
+                "Respond with only the matching output code.<|im_end|>\n" +
+                "<|im_start|>user\nText to classify:\n<<<\nText to classify.\n>>><|im_end|>\n" +
+                "<|im_start|>assistant\n<think>\n\n</think>\n\n"
     }
 }

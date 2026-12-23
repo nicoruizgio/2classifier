@@ -7,7 +7,7 @@ import com.screen.classifier.domain.ClassificationPromptClass
 
 /** The classifier a Classification Run uses, fixed when the run is requested. */
 sealed interface ClassifierConfiguration {
-    /** File name of the model, used to detect that it was replaced before an interrupted run resumed. */
+    /** File name of the model. */
     val modelName: String
 
     data class ZeroShot(
@@ -72,6 +72,9 @@ interface ClassificationRunStore {
     suspend fun getRun(runId: Long): StoredClassificationRun?
 
     suspend fun getClassifiedUnitIds(runId: Long): Set<Long>
+
+    /** When the run stored its first result, or null if it has none. */
+    suspend fun getFirstResultMillis(runId: Long): Long?
 
     /** Cancels every run of the target still in progress, keeping its progress. */
     suspend fun cancelRunsInProgress(targetId: Long)

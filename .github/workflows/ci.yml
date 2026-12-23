@@ -132,5 +132,7 @@ jobs:
       - name: Get the pinned llama.cpp
         run: ./scripts/download_qwen3_gguf.sh --setup-llamacpp --skip-download
       - run: ./gradlew assembleDebug -PenableNativeLlm=true --stacktrace
-      - name: Check that the APK contains the native library
-        run: unzip -l app/build/outputs/apk/debug/app-debug.apk lib/arm64-v8a/libllama_classifier_jni.so
+      - name: Check that llama.cpp is compiled with optimisation
+        run: ./scripts/check_native_optimisation.py debug
+      - name: Check that the APK contains the native library and every CPU variant
+        run: ./scripts/check_apk_native_libs.py

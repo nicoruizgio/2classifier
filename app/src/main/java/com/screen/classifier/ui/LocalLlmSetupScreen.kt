@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.screen.classifier.classifier.LocalLlmModelKind
 import com.screen.classifier.classifier.LocalLlmModelStore
 import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.StoredModelFile
@@ -188,6 +189,9 @@ fun LocalLlmSetupScreen(
     if (activeEditor != null) {
         ClassificationPromptEditorDialog(
             editor = activeEditor,
+            preview = uiState.editorPromptPreview.orEmpty(),
+            modelKind = uiState.editorModelKind,
+            isModelLoaded = uiState.llmStatus is LocalLlmStatus.Loaded,
             onDismiss = onDismissPromptEditor,
             onNameChanged = onUpdateEditorName,
             onInstructionsChanged = onUpdateEditorInstructions,
@@ -530,10 +534,30 @@ private fun ClassificationPromptsCard(
     }
 }
 
+private val LocalLlmModelKind.instructionsHelp: String
+    get() = when (this) {
+        LocalLlmModelKind.DECISION ->
+            "The Content Unit text always comes first. If you write {{text}}, the model reads \"the text above\"."
+        LocalLlmModelKind.GENERATIVE ->
+            "Say what each class includes. Optional: use {{text}} where the Content Unit text should be " +
+                "inserted; otherwise it is appended automatically."
+    }
+
+private val LocalLlmModelKind.classesHelp: String
+    get() = when (this) {
+        LocalLlmModelKind.DECISION ->
+            "d1 reads the class labels, not the output codes, so make the labels descriptive."
+        LocalLlmModelKind.GENERATIVE ->
+            "This model answers with an output code, so use words as codes: \"political\", not \"1\"."
+    }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ClassificationPromptEditorDialog(
     editor: ClassificationPromptEditorState,
+    preview: String,
+    modelKind: LocalLlmModelKind,
+    isModelLoaded: Boolean,
     onDismiss: () -> Unit,
     onNameChanged: (String) -> Unit,
     onInstructionsChanged: (String) -> Unit,
@@ -593,7 +617,7 @@ private fun ClassificationPromptEditorDialog(
                         label = { Text("Task instructions") },
                         placeholder = { Text("Describe the coding rules for this task...") },
                         supportingText = {
-                            Text("Optional: use {{text}} where the Content Unit text should be inserted; otherwise it is appended automatically.")
+                            Text(modelKind.instructionsHelp)
                         },
                         minLines = 3,
                         maxLines = 6,
@@ -620,6 +644,12 @@ private fun ClassificationPromptEditorDialog(
                             Text("Add Class")
                         }
                     }
+
+                    Text(
+                        text = modelKind.classesHelp,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
 
                     val canRemoveRow = editor.classes.size > ClassificationPromptValidator.MIN_CLASS_COUNT
                     editor.classes.forEachIndexed { index, entry ->
@@ -717,13 +747,22 @@ private fun ClassificationPromptEditorDialog(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
+                        Text(
+                            text = if (isModelLoaded) {
+                                "What the loaded model reads."
+                            } else {
+                                "No model is loaded. This is what d1 reads."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceVariant,
                         ) {
                             Text(
-                                text = editor.liveRenderedPreview,
+                                text = preview,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontFamily = FontFamily.Monospace,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -957,6 +996,7 @@ private fun AdHocTestResultCard(result: LocalLlmAdHocTestResult) {
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                     )
+                    ClassProbabilityList(result.classProbabilities, predictedCode = result.code)
                     Text(
                         text = "Raw LLM output: \"${result.rawOutput}\"",
                         style = MaterialTheme.typography.bodySmall,

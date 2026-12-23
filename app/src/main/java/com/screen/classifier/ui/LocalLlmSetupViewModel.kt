@@ -5,21 +5,21 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.screen.classifier.classifier.ClassificationOutputParseResult
-import com.screen.classifier.classifier.ClassificationOutputParser
-import com.screen.classifier.classifier.ClassificationPromptRenderer
-import com.screen.classifier.classifier.GbnfGrammarBuilder
-import com.screen.classifier.classifier.LocalLlmGenerationResult
+import com.screen.classifier.classifier.LocalLlmBatchClassifier
 import com.screen.classifier.classifier.LocalLlmManager
+import com.screen.classifier.classifier.LocalLlmModelKind
 import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.LocalLlmStorageSnapshot
+import com.screen.classifier.classifier.LocalLlmUnitClassification
 import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.data.ClassificationPromptRepository
+import com.screen.classifier.domain.ClassProbability
 import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassificationPromptDraft
 import com.screen.classifier.domain.ClassificationPromptValidationResult
 import com.screen.classifier.domain.ClassificationPromptValidator
+import com.screen.classifier.domain.LlmParseStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -42,16 +42,6 @@ data class ClassificationPromptEditorState(
     val isEditing: Boolean
         get() = editingPromptId != null
 
-    val liveRenderedPreview: String
-        get() = ClassificationPromptRenderer.renderPreview(
-            draft = ClassificationPromptDraft(
-                name = name,
-                instructions = instructions,
-                classes = classes,
-                negativeClassLabel = negativeClassLabel,
-            ),
-        ).fullPrompt
-
     companion object {
         fun defaultClasses(): List<ClassificationPromptClass> = listOf(
             ClassificationPromptClass(label = "", code = "1"),
@@ -71,6 +61,8 @@ sealed interface LocalLlmAdHocTestResult {
         val rawOutput: String,
         val truncated: Boolean,
         override val durationMs: Long,
+        /** Empty when the model gives no probabilities. */
+        val classProbabilities: List<ClassProbability> = emptyList(),
     ) : LocalLlmAdHocTestResult
 
     data class InvalidOutput(
@@ -87,6 +79,32 @@ sealed interface LocalLlmAdHocTestResult {
     ) : LocalLlmAdHocTestResult
 }
 
+private fun LocalLlmUnitClassification.toAdHocTestResult(
+    promptName: String,
+    durationMs: Long,
+): LocalLlmAdHocTestResult = when (parseStatus) {
+    LlmParseStatus.VALID -> LocalLlmAdHocTestResult.Parsed(
+        promptName = promptName,
+        label = predictedLabel.orEmpty(),
+        code = predictedCode.orEmpty(),
+        rawOutput = rawOutput,
+        truncated = wasTruncated,
+        durationMs = durationMs,
+        classProbabilities = classProbabilities,
+    )
+    LlmParseStatus.INVALID_OUTPUT -> LocalLlmAdHocTestResult.InvalidOutput(
+        promptName = promptName,
+        rawOutput = rawOutput,
+        truncated = wasTruncated,
+        durationMs = durationMs,
+    )
+    LlmParseStatus.INFERENCE_ERROR -> LocalLlmAdHocTestResult.Error(
+        promptName = promptName,
+        message = rawOutput,
+        durationMs = durationMs,
+    )
+}
+
 data class LocalLlmSetupUiState(
     val storage: LocalLlmStorageSnapshot = LocalLlmStorageSnapshot(""),
     val llmStatus: LocalLlmStatus = LocalLlmStatus.NotConfigured,
@@ -99,7 +117,18 @@ data class LocalLlmSetupUiState(
     val isRunningTest: Boolean = false,
     val lastTestResult: LocalLlmAdHocTestResult? = null,
     val errorMessage: String? = null,
-)
+) {
+    /** The kind of model the prompt editor writes for: the loaded one, or a decision model if none is loaded. */
+    val editorModelKind: LocalLlmModelKind
+        get() = (llmStatus as? LocalLlmStatus.Loaded)?.kind ?: LocalLlmModelKind.DECISION
+
+    /** What the model will read for the prompt being edited, or why it cannot read it. */
+    val editorPromptPreview: String?
+        get() = editor?.let {
+            LocalLlmBatchClassifier.previewPrompt(it.instructions, it.classes, editorModelKind)
+                .getOrElse { error -> error.message ?: "This prompt cannot be shown." }
+        }
+}
 
 private data class LocalLlmInteractionState(
     val isImporting: Boolean = false,
@@ -449,39 +478,26 @@ class LocalLlmSetupViewModel(
             }
 
             val startMs = System.currentTimeMillis()
-            val rendered = ClassificationPromptRenderer.render(prompt = prompt, contentUnitText = text)
-            val grammar = GbnfGrammarBuilder.build(prompt)
-            val genResult = localLlmManager.generate(
-                input = rendered.toPromptInput(),
-                gbnfGrammar = grammar,
-            )
-            val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
-
-            val adHocResult = when (genResult) {
-                is LocalLlmGenerationResult.Success -> {
-                    when (val parsed = ClassificationOutputParser.parse(prompt, genResult.rawOutput)) {
-                        is ClassificationOutputParseResult.Valid -> LocalLlmAdHocTestResult.Parsed(
-                            promptName = prompt.name,
-                            label = parsed.label,
-                            code = parsed.code,
-                            rawOutput = parsed.rawOutput,
-                            truncated = genResult.truncated,
-                            durationMs = elapsedMs,
-                        )
-                        is ClassificationOutputParseResult.InvalidOutput -> LocalLlmAdHocTestResult.InvalidOutput(
-                            promptName = prompt.name,
-                            rawOutput = parsed.rawOutput,
-                            truncated = genResult.truncated,
-                            durationMs = elapsedMs,
-                        )
-                    }
-                }
-                is LocalLlmGenerationResult.Failure -> LocalLlmAdHocTestResult.Error(
-                    promptName = prompt.name,
-                    message = genResult.errorMessage,
-                    durationMs = elapsedMs,
+            val classification = runCatchingCancellable {
+                LocalLlmBatchClassifier.classifyUnit(
+                    instructions = prompt.instructions,
+                    classes = prompt.classes,
+                    contentUnitText = text,
+                    model = localLlmManager.ensureModelLoaded().getOrThrow(),
                 )
             }
+            val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+
+            val adHocResult = classification.fold(
+                onSuccess = { it.toAdHocTestResult(prompt.name, elapsedMs) },
+                onFailure = { err ->
+                    LocalLlmAdHocTestResult.Error(
+                        promptName = prompt.name,
+                        message = err.message ?: "Failed to load local LLM model.",
+                        durationMs = elapsedMs,
+                    )
+                },
+            )
 
             interaction.update {
                 it.copy(

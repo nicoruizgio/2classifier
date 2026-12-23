@@ -6,6 +6,7 @@ import com.screen.classifier.classification.ClassifierConfiguration
 import com.screen.classifier.classification.StoredClassificationRun
 import com.screen.classifier.classification.UnitResult
 import com.screen.classifier.data.ContentUnitRepository
+import com.screen.classifier.data.local.ClassProbabilityListCodec
 import com.screen.classifier.data.local.ContentUnitLlmPredictionEntity
 import com.screen.classifier.data.local.ContentUnitScoreEntity
 import com.screen.classifier.data.local.LabelListCodec
@@ -74,6 +75,8 @@ class SessionRunStore(
     override suspend fun getClassifiedUnitIds(runId: Long): Set<Long> =
         dao.getClassifiedContentUnitIds(runId).toSet()
 
+    override suspend fun getFirstResultMillis(runId: Long): Long? = dao.getFirstResultMillis(runId)
+
     override suspend fun cancelRunsInProgress(targetId: Long) = dao.cancelRunsInProgress(targetId)
 
     override suspend fun requeueRun(runId: Long) = dao.requeueRun(runId)
@@ -115,6 +118,7 @@ class SessionRunStore(
                     rawOutput = result.classification.rawOutput,
                     parseStatus = result.classification.parseStatus.name,
                     scoredAtMillis = now,
+                    classProbabilities = ClassProbabilityListCodec.encode(result.classification.classProbabilities),
                 ),
             )
         }

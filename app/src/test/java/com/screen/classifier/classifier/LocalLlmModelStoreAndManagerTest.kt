@@ -71,7 +71,7 @@ class LocalLlmModelStoreAndManagerTest {
     }
 
     @Test
-    fun `LocalLlmManager transitions across lifecycle states and auto-loads on generate`() = runTest {
+    fun `LocalLlmManager transitions across lifecycle states and binds the model it loads`() = runTest {
         val store = LocalLlmModelStore(tempFolder.newFolder("llm_mgr"))
         var closedCount = 0
         var lastInput: LocalLlmPromptInput? = null
@@ -79,6 +79,7 @@ class LocalLlmModelStoreAndManagerTest {
         var lastOptions: LocalLlmGenerationOptions? = null
 
         val fakeEngine = object : LocalLlmEngine {
+            override val kind = LocalLlmModelKind.GENERATIVE
             override val modelName: String = "Qwen3-1.7B-Q4_K_M.gguf"
             override val contextSize: Int = 2048
 
@@ -96,6 +97,9 @@ class LocalLlmModelStoreAndManagerTest {
                     reusedPrefixTokens = 12,
                 )
             }
+
+            override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+                error("Not used")
 
             override fun close() {
                 closedCount += 1
@@ -117,8 +121,8 @@ class LocalLlmModelStoreAndManagerTest {
         assertEquals("Qwen3-1.7B-Q4_K_M.gguf", ready.modelName)
         assertEquals(4L, ready.sizeBytes)
 
-        // Auto-loads on generate() and forwards prefix/suffix, grammar, and greedy options.
-        val result = manager.generate(
+        // Loads when needed and forwards prefix/suffix, grammar, and greedy options.
+        val result = manager.ensureModelLoaded().getOrThrow().generate(
             input = LocalLlmPromptInput(
                 promptPrefix = "Classify political vs non-political:\n",
                 unitSuffix = "Parliament passed the budget bill.",
@@ -133,7 +137,7 @@ class LocalLlmModelStoreAndManagerTest {
         assertEquals("Parliament passed the budget bill.", lastInput?.unitSuffix)
         assertEquals("root ::= \"1\" | \"2\"", lastGrammar)
         assertEquals(0.0f, lastOptions?.temperature)
-        assertEquals(LocalLlmStatus.Loaded("Qwen3-1.7B-Q4_K_M.gguf", 2048), manager.status.value)
+        assertEquals(LocalLlmStatus.Loaded("Qwen3-1.7B-Q4_K_M.gguf", 2048, LocalLlmModelKind.GENERATIVE), manager.status.value)
 
         // Explicit unload closes engine and returns to ReadyToLoad.
         manager.unloadModel()
@@ -156,6 +160,7 @@ class LocalLlmModelStoreAndManagerTest {
                     throw IllegalStateException("Corrupt GGUF header")
                 }
                 object : LocalLlmEngine {
+                    override val kind = LocalLlmModelKind.GENERATIVE
                     override val modelName: String = file.name
                     override val contextSize: Int = ctxSize
                     override suspend fun generate(
@@ -164,6 +169,9 @@ class LocalLlmModelStoreAndManagerTest {
                         options: LocalLlmGenerationOptions,
                     ): LocalLlmGenerationResult = LocalLlmGenerationResult.Success("2")
 
+                    override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+                        error("Not used")
+
                     override fun close() {
                         closedCount += 1
                     }
@@ -171,8 +179,7 @@ class LocalLlmModelStoreAndManagerTest {
             },
         )
 
-        val failedGen = manager.generate(LocalLlmPromptInput("Prompt"))
-        assertTrue(failedGen is LocalLlmGenerationResult.Failure)
+        assertEquals("Corrupt GGUF header", manager.ensureModelLoaded().exceptionOrNull()?.message)
         assertTrue(manager.status.value is LocalLlmStatus.Error)
         assertTrue((manager.status.value as LocalLlmStatus.Error).message.contains("Corrupt GGUF header"))
 
@@ -201,6 +208,7 @@ class LocalLlmModelStoreAndManagerTest {
                     throw CancellationException("Load cancelled")
                 }
                 object : LocalLlmEngine {
+                    override val kind = LocalLlmModelKind.GENERATIVE
                     override val modelName: String = file.name
                     override val contextSize: Int = ctxSize
                     override suspend fun generate(
@@ -208,6 +216,9 @@ class LocalLlmModelStoreAndManagerTest {
                         gbnfGrammar: String?,
                         options: LocalLlmGenerationOptions,
                     ): LocalLlmGenerationResult = throw CancellationException("Generate cancelled")
+
+                    override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+                        error("Not used")
 
                     override fun close() = Unit
                 }
@@ -226,7 +237,7 @@ class LocalLlmModelStoreAndManagerTest {
         assertTrue(manager.loadModel().isSuccess)
 
         try {
-            manager.generate(LocalLlmPromptInput("Classify this"))
+            manager.ensureModelLoaded().getOrThrow().generate(LocalLlmPromptInput("Classify this"))
             fail("Expected CancellationException from generate()")
         } catch (expected: CancellationException) {
             assertEquals("Generate cancelled", expected.message)
@@ -247,6 +258,7 @@ class LocalLlmModelStoreAndManagerTest {
                 whileLoading()
                 loadedCount++
                 object : LocalLlmEngine {
+                    override val kind = LocalLlmModelKind.GENERATIVE
                     override val modelName: String = file.name
                     override val contextSize: Int = ctxSize
                     override suspend fun generate(
@@ -254,6 +266,9 @@ class LocalLlmModelStoreAndManagerTest {
                         gbnfGrammar: String?,
                         options: LocalLlmGenerationOptions,
                     ): LocalLlmGenerationResult = error("Not used")
+
+                    override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+                        error("Not used")
 
                     override fun close() {
                         closedCount++
@@ -278,5 +293,27 @@ class LocalLlmModelStoreAndManagerTest {
         assertTrue(manager.loadModel().isSuccess)
         assertTrue(manager.status.value is LocalLlmStatus.Loaded)
         assertEquals(1, closedCount)
+    }
+
+    @Test
+    fun `LocalLlmManager does not use a model whose file was replaced while it loaded`() = runTest {
+        val store = LocalLlmModelStore(tempFolder.newFolder("llm_mgr_replaced_while_loading"))
+        store.importStream(ByteArrayInputStream(byteArrayOf(1)), "model.gguf")
+        var whileLoading: () -> Unit = {
+            store.importStream(ByteArrayInputStream(byteArrayOf(1, 2)), "model.gguf")
+        }
+        val manager = LocalLlmManager(
+            modelStore = store,
+            loader = { _, _ ->
+                whileLoading()
+                FakeDecisionEngine { _, _ -> decided(1f) }
+            },
+        )
+
+        assertEquals("The model file changed while it was loading.", manager.loadModel().exceptionOrNull()?.message)
+        assertTrue(manager.status.value is LocalLlmStatus.Error)
+
+        whileLoading = {}
+        assertTrue(manager.ensureModelLoaded().isSuccess)
     }
 }

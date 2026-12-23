@@ -2,6 +2,7 @@ package com.screen.classifier.data
 
 import com.screen.classifier.classifier.LabelScore
 import com.screen.classifier.classifier.ZeroShotClassifier
+import com.screen.classifier.data.local.ClassProbabilityListCodec
 import com.screen.classifier.data.local.EvaluationContentUnitLlmPredictionEntity
 import com.screen.classifier.data.local.EvaluationContentUnitScoreEntity
 import com.screen.classifier.data.local.EvaluationDatasetDao
@@ -13,6 +14,7 @@ import com.screen.classifier.data.local.EvaluationScoreEntity
 import com.screen.classifier.data.local.EvaluationUnitEntity
 import com.screen.classifier.data.local.LabelListCodec
 import com.screen.classifier.data.local.PromptClassListCodec
+import com.screen.classifier.domain.ClassProbability
 import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.ClassificationPromptClass
 import com.screen.classifier.domain.ClassifierBackendType
@@ -280,6 +282,7 @@ class EvaluationDatasetRepository(
         parseStatus: LlmParseStatus,
         processedUnits: Int,
         scoredAtMillis: Long = clock.nowMillis(),
+        classProbabilities: List<ClassProbability> = emptyList(),
     ) {
         dao.upsertLlmPrediction(
             EvaluationLlmPredictionEntity(
@@ -291,6 +294,7 @@ class EvaluationDatasetRepository(
                 rawOutput = rawOutput,
                 parseStatus = parseStatus.name,
                 scoredAtMillis = scoredAtMillis,
+                classProbabilities = ClassProbabilityListCodec.encode(classProbabilities),
             ),
         )
         dao.updateRunProcessedUnits(runId = runId, processedUnits = processedUnits)
@@ -307,6 +311,7 @@ class EvaluationDatasetRepository(
         parseStatus: LlmParseStatus,
         processedUnits: Int,
         scoredAtMillis: Long = clock.nowMillis(),
+        classProbabilities: List<ClassProbability> = emptyList(),
     ) {
         dao.upsertContentUnitLlmPrediction(
             EvaluationContentUnitLlmPredictionEntity(
@@ -318,6 +323,7 @@ class EvaluationDatasetRepository(
                 rawOutput = rawOutput,
                 parseStatus = parseStatus.name,
                 scoredAtMillis = scoredAtMillis,
+                classProbabilities = ClassProbabilityListCodec.encode(classProbabilities),
             ),
         )
         dao.updateRunProcessedUnits(runId = runId, processedUnits = processedUnits)

@@ -40,7 +40,7 @@ Do this one first. Phase 1 (PR #40) built the shared module and moved **Sessions
 
 **To reproduce:** classify a Session with the local LLM, export it as CSV, and check `predicted_labels`.
 
-**Possible fix:** also read the latest run's local LLM predictions. `getLatestLlmPredictionsForSession` and `getLatestLlmPredictionsForAllSessions` already exist in `SessionClassificationRepository` but nothing calls them. Decide what `scores` should contain for a local LLM run, which has no probabilities.
+**Possible fix:** also read the latest run's local LLM predictions. `getLatestLlmPredictionsForSession` and `getLatestLlmPredictionsForAllSessions` already exist in `SessionClassificationRepository` but nothing calls them. Decide what `scores` should contain for a local LLM run: d1-2B predictions have `classProbabilities`, those of generative models have none.
 
 **Tests:** export a Session classified by the local LLM without passing `metadataByUnitId`. No current test does this.
 
@@ -60,5 +60,4 @@ In rough order of value. Each needs its design agreed first.
 - **Interpret Session results in one place (strong).** The same idea for the Session screen and `SessionCsvExporter`. It would also fix item 3.
 - **Let the Evaluation Run own its status.** The dataset keeps a copy of its latest run's status, count and error, and `hasStatusOf` guesses whether they match. Read them from the newest run instead. Needs a Room migration, and item 1 first.
 - **Start classifications from one module.** Three view models each check that a model is ready, pick the Classification Prompt and name the model, and their error messages have drifted apart.
-- **Test prompts through the real classification path.** `LocalLlmSetupViewModel.runAdHocTest` repeats the steps in `LocalLlmBatchClassifier` instead of calling it, and skips its truncation. Small.
 - **Share one model file store (speculative).** `LocalModelStore` and `LocalLlmModelStore` duplicate the import code. They rarely change.

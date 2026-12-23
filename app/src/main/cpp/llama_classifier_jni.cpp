@@ -1,3 +1,4 @@
+#include <dlfcn.h>
 #include <jni.h>
 
 #include <algorithm>
@@ -6,9 +7,17 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
+#ifdef __linux__
+#include <sched.h>
+#endif
+
+#include "decision.h"
+#include "ggml-backend.h"
 #include "llama.h"
+#include "tokenize.h"
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -25,12 +34,42 @@ namespace {
 
 constexpr int32_t kBatchSize = 512;
 
-std::once_flag g_backend_init_once;
+std::mutex g_backend_mutex;
+bool g_backend_ready = false;
 
-void ensure_backend_initialized() {
-    std::call_once(g_backend_init_once, []() {
-        llama_backend_init();
-    });
+// Path of the loaded library that contains `address`, or empty when unknown.
+std::string library_path_of(const void *address) {
+    Dl_info info;
+    if (dladdr(address, &info) == 0 || info.dli_fname == nullptr) {
+        return {};
+    }
+    return info.dli_fname;
+}
+
+// Loads the CPU backend that fits this CPU best from the directory this library is in, which
+// on Android is the app's native library directory. False when there is none that can run.
+bool ensure_backend_initialized() {
+    const std::lock_guard<std::mutex> lock(g_backend_mutex);
+    if (g_backend_ready) {
+        return true;
+    }
+
+    const std::string library = library_path_of(&g_backend_mutex);
+    const std::string directory = library.substr(0, library.find_last_of('/') + 1);
+    // A static build for a development computer has its CPU backend already.
+    if (ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU) == nullptr && !directory.empty()) {
+        ggml_backend_load_all_from_path(directory.c_str());
+    }
+    ggml_backend_dev_t cpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+    if (cpu == nullptr) {
+        LOGE("No CPU backend could be loaded from '%s'.", directory.c_str());
+        return false;
+    }
+
+    llama_backend_init();
+    LOGI("CPU backend: %s", library_path_of(ggml_backend_dev_backend_reg(cpu)).c_str());
+    g_backend_ready = true;
+    return true;
 }
 
 struct LlamaSession {
@@ -41,7 +80,7 @@ struct LlamaSession {
     std::vector<llama_token> cached_prefix_tokens;
     int32_t last_reused_prefix_tokens = 0;
     std::string last_error;
-    // Set from another thread to stop a running nativeGenerate.
+    // Set from another thread to stop a running nativeGenerate or nativeDecide.
     std::atomic<bool> abort_requested{false};
 };
 
@@ -62,41 +101,10 @@ std::string jstring_to_utf8(JNIEnv *env, jstring jstr) {
     return result;
 }
 
-std::vector<llama_token> tokenize_text(
-    const llama_vocab *vocab,
-    const std::string &text,
-    bool add_special
-) {
-    if (text.empty()) {
-        return {};
-    }
-    const int32_t n_prompt = -llama_tokenize(
-        vocab,
-        text.c_str(),
-        static_cast<int32_t>(text.size()),
-        nullptr,
-        0,
-        add_special,
-        /* parse_special = */ true
-    );
-    if (n_prompt <= 0) {
-        return {};
-    }
-    std::vector<llama_token> tokens(static_cast<size_t>(n_prompt));
-    const int32_t actual = llama_tokenize(
-        vocab,
-        text.c_str(),
-        static_cast<int32_t>(text.size()),
-        tokens.data(),
-        static_cast<int32_t>(tokens.size()),
-        add_special,
-        /* parse_special = */ true
-    );
-    if (actual < 0) {
-        return {};
-    }
-    tokens.resize(static_cast<size_t>(actual));
-    return tokens;
+std::string bytes_to_string(JNIEnv *env, jbyteArray bytes) {
+    std::string result(static_cast<size_t>(env->GetArrayLength(bytes)), '\0');
+    env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(result.size()), reinterpret_cast<jbyte *>(result.data()));
+    return result;
 }
 
 bool decode_token_span(
@@ -164,9 +172,35 @@ std::string token_to_piece(const llama_vocab *vocab, llama_token token) {
     return std::string(buf.data(), static_cast<size_t>(n));
 }
 
+// True once the output is an output code that no longer code starts with: the grammar then
+// accepts nothing but the end of the text.
+bool is_output_complete(llama_sampler *grammar_sampler, const llama_vocab *vocab) {
+    std::vector<llama_token_data> candidates(static_cast<size_t>(llama_vocab_n_tokens(vocab)));
+    for (size_t i = 0; i < candidates.size(); ++i) {
+        candidates[i] = {static_cast<llama_token>(i), 0.0f, 0.0f};
+    }
+    llama_token_data_array array = {candidates.data(), candidates.size(), -1, false};
+    llama_sampler_apply(grammar_sampler, &array);
+
+    // The grammar sets the logit of every token it rejects to -infinity.
+    return std::none_of(candidates.begin(), candidates.end(), [vocab](const llama_token_data &candidate) {
+        return candidate.logit == 0.0f && !llama_vocab_is_eog(vocab, candidate.id);
+    });
+}
+
 }  // namespace
 
 extern "C" {
+
+JNIEXPORT jstring JNICALL
+Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeReadDecisionType(
+    JNIEnv *env,
+    jobject /* thiz */,
+    jstring model_path_jstr
+) {
+    const std::string type = read_decision_type(jstring_to_utf8(env, model_path_jstr));
+    return type.empty() ? nullptr : env->NewStringUTF(type.c_str());
+}
 
 JNIEXPORT jlong JNICALL
 Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeLoadModel(
@@ -176,7 +210,13 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeLoadModel(
     jint context_size,
     jint threads
 ) {
-    ensure_backend_initialized();
+    if (!ensure_backend_initialized()) {
+        env->ThrowNew(
+            env->FindClass("java/lang/IllegalStateException"),
+            "No llama.cpp CPU library could be loaded on this device. Reinstall the app and try again."
+        );
+        return 0;
+    }
 
     const std::string model_path = jstring_to_utf8(env, model_path_jstr);
     if (model_path.empty()) {
@@ -195,6 +235,9 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeLoadModel(
     llama_context_params ctx_params = llama_context_default_params();
     ctx_params.n_ctx = static_cast<uint32_t>(std::max<int32_t>(context_size, 128));
     ctx_params.n_batch = static_cast<uint32_t>(kBatchSize);
+    if (is_decision_model(model)) {
+        configure_decision_context(ctx_params);
+    }
     ctx_params.n_threads = std::max<int32_t>(threads, 1);
     ctx_params.n_threads_batch = std::max<int32_t>(threads, 1);
 
@@ -214,6 +257,37 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeLoadModel(
 
     LOGI("Loaded GGUF model %s (n_ctx=%d, threads=%d)", model_path.c_str(), session->n_ctx, threads);
     return reinterpret_cast<jlong>(session);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeAllowedCores(
+    JNIEnv * /* env */,
+    jobject /* thiz */
+) {
+#ifdef __linux__
+    // Pid 0 is the calling thread, whose affinity the inference worker threads inherit.
+    cpu_set_t allowed;
+    CPU_ZERO(&allowed);
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) == 0) {
+        return static_cast<jint>(CPU_COUNT(&allowed));
+    }
+#endif
+    // 0 when unknown.
+    return static_cast<jint>(std::thread::hardware_concurrency());
+}
+
+JNIEXPORT void JNICALL
+Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeSetThreadCount(
+    JNIEnv * /* env */,
+    jobject /* thiz */,
+    jlong handle,
+    jint threads
+) {
+    if (handle == 0) {
+        return;
+    }
+    auto *session = reinterpret_cast<LlamaSession *>(handle);
+    llama_set_n_threads(session->ctx, threads, threads);
 }
 
 JNIEXPORT void JNICALL
@@ -253,7 +327,7 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeCountTokens(
     if (text.empty()) {
         return 0;
     }
-    const auto tokens = tokenize_text(session->vocab, text, add_special == JNI_TRUE);
+    const auto tokens = tokenize(session->vocab, text, add_special == JNI_TRUE);
     return static_cast<jint>(tokens.size());
 }
 
@@ -280,12 +354,12 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
     const std::string grammar = jstring_to_utf8(env, gbnf_grammar_jstr);
     const int32_t max_new_tokens = std::max<int32_t>(max_tokens, 1);
 
-    std::vector<llama_token> prefix_tokens = tokenize_text(
+    std::vector<llama_token> prefix_tokens = tokenize(
         session->vocab,
         prompt_prefix,
         /* add_special = */ true
     );
-    std::vector<llama_token> suffix_tokens = tokenize_text(
+    std::vector<llama_token> suffix_tokens = tokenize(
         session->vocab,
         unit_suffix,
         /* add_special = */ false
@@ -321,7 +395,11 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
     }
 
     llama_memory_t mem = llama_get_memory(session->ctx);
-    llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(lcp), -1);
+    if (!llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(lcp), -1)) {
+        // Qwen3.5 and LFM models cannot rewind part of their state, so read the whole prompt again.
+        llama_memory_clear(mem, /* data = */ true);
+        lcp = 0;
+    }
     session->last_reused_prefix_tokens = static_cast<int32_t>(lcp);
 
     // Build the uncached tail tokens (uncached portion of prefix + full suffix).
@@ -351,8 +429,9 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
     // Build sampler chain: optional GBNF grammar constraint + deterministic greedy decoding.
     llama_sampler_chain_params chain_params = llama_sampler_chain_default_params();
     llama_sampler *sampler = llama_sampler_chain_init(chain_params);
+    llama_sampler *grammar_sampler = nullptr;  // Owned by the chain.
     if (!grammar.empty()) {
-        llama_sampler *grammar_sampler = llama_sampler_init_grammar(
+        grammar_sampler = llama_sampler_init_grammar(
             session->vocab,
             grammar.c_str(),
             "root"
@@ -387,6 +466,9 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
         if (step + 1 >= max_new_tokens || cur_pos >= session->n_ctx) {
             break;
         }
+        if (grammar_sampler != nullptr && is_output_complete(grammar_sampler, session->vocab)) {
+            break;
+        }
 
         next_batch.n_tokens = 1;
         next_batch.token[0] = next_token;
@@ -408,6 +490,52 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
     llama_sampler_free(sampler);
 
     return env->NewStringUTF(generated.c_str());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeCountPromptTokens(
+    JNIEnv *env,
+    jobject /* thiz */,
+    jlong handle,
+    jbyteArray prompt_utf8
+) {
+    if (handle == 0) {
+        return 0;
+    }
+    return count_prompt_tokens(reinterpret_cast<LlamaSession *>(handle)->ctx, bytes_to_string(env, prompt_utf8));
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeDecide(
+    JNIEnv *env,
+    jobject /* thiz */,
+    jlong handle,
+    jbyteArray prompt_utf8,
+    jobjectArray options_utf8
+) {
+    if (handle == 0) {
+        return nullptr;
+    }
+    auto *session = reinterpret_cast<LlamaSession *>(handle);
+    session->last_error.clear();
+
+    std::vector<std::string> options;
+    for (jsize i = 0; i < env->GetArrayLength(options_utf8); ++i) {
+        auto option = static_cast<jbyteArray>(env->GetObjectArrayElement(options_utf8, i));
+        options.push_back(bytes_to_string(env, option));
+        env->DeleteLocalRef(option);
+    }
+
+    std::vector<float> probabilities;
+    if (!decide(session->ctx, bytes_to_string(env, prompt_utf8), options, probabilities, session->last_error)) {
+        return nullptr;
+    }
+    const auto count = static_cast<jsize>(probabilities.size());
+    jfloatArray result = env->NewFloatArray(count);
+    if (result != nullptr) {
+        env->SetFloatArrayRegion(result, 0, count, probabilities.data());
+    }
+    return result;
 }
 
 JNIEXPORT void JNICALL

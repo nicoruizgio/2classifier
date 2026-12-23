@@ -25,7 +25,6 @@ data class RenderedClassificationPrompt(
 object ClassificationPromptRenderer {
 
     const val TEXT_PLACEHOLDER = "{{text}}"
-    const val DEFAULT_PREVIEW_SAMPLE_TEXT = "Text to classify."
 
     private const val IM_START_SYSTEM = "<|im_start|>system\n"
     private const val IM_END_TO_USER = "<|im_end|>\n<|im_start|>user\n"
@@ -93,16 +92,6 @@ object ClassificationPromptRenderer {
             )
         }
     }
-
-    fun renderPreview(
-        prompt: ClassificationPrompt,
-        sampleText: String = DEFAULT_PREVIEW_SAMPLE_TEXT,
-    ): RenderedClassificationPrompt = render(prompt, sampleText)
-
-    fun renderPreview(
-        draft: ClassificationPromptDraft,
-        sampleText: String = DEFAULT_PREVIEW_SAMPLE_TEXT,
-    ): RenderedClassificationPrompt = render(draft, sampleText)
 
     private fun buildOutputCodeBlock(classes: List<ClassificationPromptClass>): String = buildString {
         append("Output codes:\n")
