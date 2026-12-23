@@ -18,6 +18,7 @@ import kotlin.system.measureTimeMillis
 /**
  * Opt-in test of the real native engine with d1-2B. It skips when there is no model or native library.
  *
+ *   LOCAL_LLM_NATIVE_LIB_DIR=/path/to/app/build/host-native/bin \
  *   LOCAL_LLM_D1_GGUF_PATH=/path/to/d1-2B-Q4_0.gguf \
  *   ./gradlew testDebugUnitTest --tests "*LocalLlmDecisionIntegrationTest*"
  *

@@ -1,3 +1,4 @@
+#include <dlfcn.h>
 #include <jni.h>
 
 #include <algorithm>
@@ -14,6 +15,7 @@
 #endif
 
 #include "decision.h"
+#include "ggml-backend.h"
 #include "llama.h"
 
 #ifdef __ANDROID__
@@ -31,12 +33,42 @@ namespace {
 
 constexpr int32_t kBatchSize = 512;
 
-std::once_flag g_backend_init_once;
+std::mutex g_backend_mutex;
+bool g_backend_ready = false;
 
-void ensure_backend_initialized() {
-    std::call_once(g_backend_init_once, []() {
-        llama_backend_init();
-    });
+// Path of the loaded library that contains `address`, or empty when unknown.
+std::string library_path_of(const void *address) {
+    Dl_info info;
+    if (dladdr(address, &info) == 0 || info.dli_fname == nullptr) {
+        return {};
+    }
+    return info.dli_fname;
+}
+
+// Loads the CPU backend that fits this CPU best from the directory this library is in, which
+// on Android is the app's native library directory. False when there is none that can run.
+bool ensure_backend_initialized() {
+    const std::lock_guard<std::mutex> lock(g_backend_mutex);
+    if (g_backend_ready) {
+        return true;
+    }
+
+    const std::string library = library_path_of(&g_backend_mutex);
+    const std::string directory = library.substr(0, library.find_last_of('/') + 1);
+    // A static build for a development computer has its CPU backend already.
+    if (ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU) == nullptr && !directory.empty()) {
+        ggml_backend_load_all_from_path(directory.c_str());
+    }
+    ggml_backend_dev_t cpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+    if (cpu == nullptr) {
+        LOGE("No CPU backend could be loaded from '%s'.", directory.c_str());
+        return false;
+    }
+
+    llama_backend_init();
+    LOGI("CPU backend: %s", library_path_of(ggml_backend_dev_backend_reg(cpu)).c_str());
+    g_backend_ready = true;
+    return true;
 }
 
 struct LlamaSession {
@@ -214,7 +246,13 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeLoadModel(
     jint context_size,
     jint threads
 ) {
-    ensure_backend_initialized();
+    if (!ensure_backend_initialized()) {
+        env->ThrowNew(
+            env->FindClass("java/lang/IllegalStateException"),
+            "No llama.cpp CPU library could be loaded on this device. Reinstall the app and try again."
+        );
+        return 0;
+    }
 
     const std::string model_path = jstring_to_utf8(env, model_path_jstr);
     if (model_path.empty()) {

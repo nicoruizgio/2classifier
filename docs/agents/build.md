@@ -47,6 +47,16 @@ Then check that `llama.cpp` was compiled with full optimisation, as CI does:
 ./scripts/check_native_optimisation.py
 ```
 
+And that the APK contains the JNI library, the `llama.cpp` libraries, and every `ggml` CPU variant, all extracted at install time:
+
+```bash
+./scripts/check_apk_native_libs.py
+```
+
+At run time `ggml` picks the fastest variant the CPU supports. `adb logcat -s LlamaClassifierJNI` shows which one after a model load.
+
+To run the native code on this computer, see [Running the Opt-In Real-Model Integration Test](../local-llm-setup.md#3-running-the-opt-in-real-model-integration-test).
+
 ## Done for native changes
 
 A change is native when it touches `app/src/main/cpp/`, the `llama.cpp` version, the Kotlin `external` declarations, or the native build configuration. It is done when the ticket report and the PR both state one of:
@@ -59,10 +69,11 @@ A change is native when it touches `app/src/main/cpp/`, the `llama.cpp` version,
 Do this when you change `app/src/main/cpp/decision.cpp` or `DecisionPromptRenderer`. The app and the server must use the same CPU build: Metal alone changes probabilities by up to 0.016.
 
 1. Build `llama-server` from the pinned `llama.cpp` with `-DCMAKE_BUILD_TYPE=Release -DGGML_METAL=OFF`.
-2. Compile `llama_classifier_jni.cpp` and `decision.cpp` for your computer as `libllama_classifier_jni`, linked to the `llama`, `ggml` and `ggml-base` libraries of that build. Put it on the tests' `java.library.path`.
+2. Compile `llama_classifier_jni.cpp` and `decision.cpp` for your computer as `libllama_classifier_jni`, linked to the `llama`, `ggml` and `ggml-base` libraries of that build. Its directory is `LOCAL_LLM_NATIVE_LIB_DIR` in the next step.
 3. Run the app's native code on the test texts:
 
    ```bash
+   LOCAL_LLM_NATIVE_LIB_DIR=/path/to/that/directory \
    LOCAL_LLM_D1_GGUF_PATH=/path/to/d1-2B-Q4_0.gguf \
    ./gradlew testDebugUnitTest --tests "*LocalLlmDecisionIntegrationTest*" --rerun
    ```
