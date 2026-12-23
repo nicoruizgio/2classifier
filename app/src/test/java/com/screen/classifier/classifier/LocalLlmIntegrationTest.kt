@@ -9,13 +9,13 @@ import java.io.File
 
 /**
  * Opt-in integration test exercising the real native `llama.cpp` JNI engine ([LlamaCppEngine])
- * against a local `.gguf` model on disk (e.g., `Qwen3-1.7B-Q4_K_M.gguf`).
+ * against a local `.gguf` model on disk (e.g., `Qwen3-1.7B-Q8_0.gguf`).
  *
  * Mirrors [OnnxZeroShotClassifierIntegrationTest]: skips cleanly when no `.gguf` model or native
  * library is present in the local test environment.
  *
  * To run locally:
- *   LOCAL_LLM_GGUF_PATH=/path/to/Qwen3-1.7B-Q4_K_M.gguf \
+ *   LOCAL_LLM_GGUF_PATH=/path/to/Qwen3-1.7B-Q8_0.gguf \
  *   ./gradlew testDebugUnitTest --tests "*LocalLlmIntegrationTest*"
  */
 class LocalLlmIntegrationTest {
