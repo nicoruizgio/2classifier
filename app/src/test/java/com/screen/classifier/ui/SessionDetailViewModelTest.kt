@@ -47,6 +47,7 @@ import java.io.File
 @Config(sdk = [35])
 class SessionDetailViewModelTest {
 
+    private val viewModels = TestViewModels()
     private lateinit var database: AppDatabase
     private lateinit var sessionRepository: SessionRepository
     private lateinit var contentUnitRepository: ContentUnitRepository
@@ -85,6 +86,7 @@ class SessionDetailViewModelTest {
 
     @After
     fun tearDown() {
+        viewModels.cancelAndJoinAll()
         database.close()
         modelDir.deleteRecursively()
         llmModelDir.deleteRecursively()
@@ -148,7 +150,7 @@ class SessionDetailViewModelTest {
             override suspend fun cancelClassification(sessionId: Long) = Unit
         }
 
-        val viewModel = SessionDetailViewModel(
+        val viewModel = viewModels.track(SessionDetailViewModel(
             sessionId = session.id,
             sessionRepository = sessionRepository,
             contentUnitRepository = contentUnitRepository,
@@ -156,7 +158,7 @@ class SessionDetailViewModelTest {
             workScheduler = fakeScheduler,
             classifierManager = classifierManager,
             csvExporter = csvExporter,
-        )
+        ))
 
         val initial = viewModel.uiState.first { it.session != null && it.scoredUnitCount == 3 }
         assertNotNull(initial.session)
@@ -234,7 +236,7 @@ class SessionDetailViewModelTest {
                 override suspend fun cancelClassification(sessionId: Long) = Unit
             }
 
-            val viewModel = SessionDetailViewModel(
+            val viewModel = viewModels.track(SessionDetailViewModel(
                 sessionId = session.id,
                 sessionRepository = sessionRepository,
                 contentUnitRepository = contentUnitRepository,
@@ -244,7 +246,7 @@ class SessionDetailViewModelTest {
                 csvExporter = csvExporter,
                 localLlmManager = localLlmManager,
                 promptRepository = promptRepository,
-            )
+            ))
 
             val initial = viewModel.uiState.first { it.session != null && it.availablePrompts.size == 1 }
             assertEquals(ClassifierBackendType.ONNX, initial.selectedBackend)
