@@ -179,9 +179,9 @@ class LocalLlmManager(
 
         return try {
             val engine = withContext(ioDispatcher) {
-                loader(gguf.file, defaultContextSize)
+                // Assign here: when cancelled, withContext drops its result, and nothing could close it.
+                loader(gguf.file, defaultContextSize).also { activeEngine = it }
             }
-            activeEngine = engine
             loadedModelPath = gguf.file.absolutePath
             loadedModelLastModified = gguf.file.lastModified()
             loadedModelSizeBytes = gguf.sizeBytes
