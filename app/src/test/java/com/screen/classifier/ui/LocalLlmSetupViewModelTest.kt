@@ -250,7 +250,7 @@ class LocalLlmSetupViewModelTest {
                 it.editor?.liveRenderedPreview?.contains("Analyze this post: ") == true
             }.editor!!.liveRenderedPreview
             assertFalse(placeholderPreview.contains("{{text}}"))
-            assertTrue(placeholderPreview.contains("Example Instagram post text to classify."))
+            assertTrue(placeholderPreview.contains("Text to classify."))
         }
     }
 
