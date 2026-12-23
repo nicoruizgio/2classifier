@@ -4,8 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.jvm")
 }
 
-// Keep in step with the dev.detekt plugin version in the root build file.
-val detektVersion = "2.0.0-alpha.7"
+val detektVersion = providers.gradleProperty("detektVersion").get()
 
 dependencies {
     compileOnly("dev.detekt:detekt-api:$detektVersion")
