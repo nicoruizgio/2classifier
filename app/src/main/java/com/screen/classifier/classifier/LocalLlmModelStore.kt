@@ -141,7 +141,7 @@ class LocalLlmModelStore(
 
     companion object {
         const val GGUF_EXTENSION = ".gguf"
-        const val DEFAULT_GGUF_NAME = "Qwen3-1.7B-Q4_K_M.gguf"
+        const val DEFAULT_GGUF_NAME = "Qwen3-1.7B-Q8_0.gguf"
         private const val COPY_BUFFER_BYTES = 64 * 1024
 
         fun defaultDirectory(context: Context): File =
