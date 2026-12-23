@@ -202,7 +202,7 @@ class LocalLlmDecisionIntegrationTest {
     }
 
     private suspend fun LlamaCppEngine.classify(case: Case, text: String) =
-        LocalLlmBatchClassifier.classifyUnit(case.instructions, case.classes, text, kind, this)
+        LocalLlmBatchClassifier.classifyUnit(case.instructions, case.classes, text, this)
 
     private suspend fun LlamaCppEngine.probabilities(case: Case, text: String): List<Float> {
         val prompt = DecisionPromptRenderer.render(case.instructions, case.classes, text)

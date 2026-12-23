@@ -189,7 +189,6 @@ class LlamaCppEngineDecisionTest {
             instructions = instructions,
             classes = listOf(ClassificationPromptClass("food", "1"), ClassificationPromptClass("other", "2")),
             contentUnitText = text,
-            kind = engine.kind,
             model = engine,
         )
 

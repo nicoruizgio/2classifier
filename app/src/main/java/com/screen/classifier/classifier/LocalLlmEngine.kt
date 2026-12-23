@@ -92,15 +92,18 @@ interface LocalLlmInference {
     suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult
 }
 
+/** A model with what a caller must know to ask it. They travel together, so they always describe the same model. */
+interface LocalLlmModel : LocalLlmInference {
+    val modelName: String
+    val contextSize: Int
+    val kind: LocalLlmModelKind
+}
+
 /**
  * Single native-boundary seam for on-device local LLM inference (backed by `llama.cpp` via JNI).
  * Unit and Robolectric tests fake only this seam.
  */
-interface LocalLlmEngine : LocalLlmInference, AutoCloseable {
-    val modelName: String
-    val contextSize: Int
-    val kind: LocalLlmModelKind
-
+interface LocalLlmEngine : LocalLlmModel, AutoCloseable {
     suspend fun generate(
         prompt: String,
         gbnfGrammar: String? = null,

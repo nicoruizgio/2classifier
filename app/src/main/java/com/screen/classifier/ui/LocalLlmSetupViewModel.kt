@@ -6,7 +6,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.screen.classifier.classifier.LocalLlmBatchClassifier
-import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmManager
 import com.screen.classifier.classifier.LocalLlmModelKind
 import com.screen.classifier.classifier.LocalLlmStatus
@@ -479,14 +478,12 @@ class LocalLlmSetupViewModel(
             }
 
             val startMs = System.currentTimeMillis()
-            val classification = localLlmManager.ensureModelLoaded().map { loaded ->
+            val classification = runCatchingCancellable {
                 LocalLlmBatchClassifier.classifyUnit(
                     instructions = prompt.instructions,
                     classes = prompt.classes,
                     contentUnitText = text,
-                    kind = loaded.kind,
-                    model = localLlmManager,
-                    options = LocalLlmGenerationOptions(contextSize = loaded.contextSize),
+                    model = localLlmManager.ensureModelLoaded().getOrThrow(),
                 )
             }
             val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)

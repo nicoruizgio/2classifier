@@ -1,11 +1,9 @@
 package com.screen.classifier.classification
 
+import com.screen.classifier.classifier.BoundLocalLlm
 import com.screen.classifier.classifier.LabelScore
-import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmGenerationResult
-import com.screen.classifier.classifier.LocalLlmInference
-import com.screen.classifier.classifier.LocalLlmModelKind
-import com.screen.classifier.classifier.LocalLlmStatus
+import com.screen.classifier.classifier.LocalLlmModel
 import com.screen.classifier.classifier.LocalLlmUnitClassification
 import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.classifier.ZeroShotClassifyFn
@@ -31,21 +29,13 @@ fun fakeEngines(
     classifyZeroShot: ZeroShotClassifyFn = { text, labels, template ->
         Result.success(ZeroShotClassificationResult(text, template, labels.map { LabelScore(it, 0.77f) }))
     },
-    loadLocalLlm: suspend () -> Result<LocalLlmStatus.Loaded> = {
-        Result.success(
-            LocalLlmStatus.Loaded(
-                modelName = "model.gguf",
-                contextSize = LocalLlmGenerationOptions.DEFAULT_CONTEXT_SIZE,
-                kind = LocalLlmModelKind.GENERATIVE,
-            ),
-        )
+    loadLocalLlm: suspend () -> Result<LocalLlmModel> = {
+        Result.success(generativeLlm { _, _, _ -> LocalLlmGenerationResult.Success("1") })
     },
-    localLlm: LocalLlmInference = generativeLlm { _, _, _ -> LocalLlmGenerationResult.Success("1") },
 ) = ClassifierEngines(
     currentZeroShotModelName = { zeroShotModelName },
     classifyZeroShot = classifyZeroShot,
-    loadLocalLlm = loadLocalLlm,
-    localLlm = localLlm,
+    loadLocalLlm = { loadLocalLlm().map { BoundLocalLlm(it, importedAtMillis = 0L) } },
 )
 
 /** Stores a completed run with the given results by unit id, as executing it would. */

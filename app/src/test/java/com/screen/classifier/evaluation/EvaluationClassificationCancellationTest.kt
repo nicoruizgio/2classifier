@@ -12,8 +12,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
 import com.screen.classifier.classifier.LabelScore
 import com.screen.classifier.classifier.LocalLlmGenerationResult
-import com.screen.classifier.classifier.LocalLlmModelKind
-import com.screen.classifier.classifier.LocalLlmStatus
+import com.screen.classifier.classifier.LocalLlmModel
 import com.screen.classifier.classifier.generativeLlm
 import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.data.ClassificationPromptRepository
@@ -205,7 +204,7 @@ class EvaluationClassificationCancellationTest {
         val completedRun = completeRun(datasetId)
         val interruptedRun = interruptRun(datasetId)
         val worker = llmWorker(datasetId, completedRun.promptId!!) {
-            Result.success(LocalLlmStatus.Loaded("model.gguf", contextSize = 2048, kind = LocalLlmModelKind.GENERATIVE))
+            Result.success(generativeLlm { _, _, _ -> LocalLlmGenerationResult.Success("1") })
         }
 
         assertTrue(worker.doWork() is ListenableWorker.Result.Success)
@@ -320,14 +319,13 @@ class EvaluationClassificationCancellationTest {
     private fun llmWorker(
         datasetId: Long,
         promptId: Long,
-        prepareLlm: suspend () -> Result<LocalLlmStatus.Loaded>,
+        prepareLlm: suspend () -> Result<LocalLlmModel>,
     ): EvaluationClassificationWorker {
         EvaluationClassificationWorker.dependenciesProvider = {
             EvaluationWorkerDependencies(
                 repository = repository,
                 classifyUnit = { _, _, _ -> error("Not used by Local LLM runs.") },
                 promptRepository = ClassificationPromptRepository(database.classificationPromptDao()),
-                localLlm = generativeLlm { _, _, _ -> LocalLlmGenerationResult.Success("1") },
                 prepareLlm = prepareLlm,
             )
         }

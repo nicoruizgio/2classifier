@@ -7,7 +7,15 @@ typealias LocalLlmGenerateFn = suspend (
 ) -> LocalLlmGenerationResult
 
 /** A generative model that answers every prompt with [generate]. */
-fun generativeLlm(generate: LocalLlmGenerateFn): LocalLlmInference = object : LocalLlmInference {
+fun generativeLlm(
+    modelName: String = "model.gguf",
+    contextSize: Int = LocalLlmGenerationOptions.DEFAULT_CONTEXT_SIZE,
+    generate: LocalLlmGenerateFn,
+): LocalLlmModel = object : LocalLlmModel {
+    override val modelName = modelName
+    override val contextSize = contextSize
+    override val kind = LocalLlmModelKind.GENERATIVE
+
     override suspend fun generate(
         input: LocalLlmPromptInput,
         gbnfGrammar: String?,

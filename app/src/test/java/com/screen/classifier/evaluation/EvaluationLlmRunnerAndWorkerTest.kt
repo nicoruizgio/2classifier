@@ -14,7 +14,6 @@ import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmGenerationResult
 import com.screen.classifier.classifier.LocalLlmModelKind
 import com.screen.classifier.classifier.LocalLlmPromptInput
-import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.classifier.ZeroShotClassifier
 import com.screen.classifier.classifier.decided
@@ -405,17 +404,7 @@ class EvaluationLlmRunnerAndWorkerTest {
                 repository = repository,
                 classifyUnit = { _, _, _ -> Result.failure(UnsupportedOperationException()) },
                 promptRepository = promptRepository,
-                localLlm = fakeEngine,
-                llmContextSize = fakeEngine.contextSize,
-                prepareLlm = {
-                    Result.success(
-                        LocalLlmStatus.Loaded(
-                            modelName = fakeEngine.modelName,
-                            contextSize = fakeEngine.contextSize,
-                            kind = fakeEngine.kind,
-                        ),
-                    )
-                },
+                prepareLlm = { Result.success(fakeEngine) },
                 clock = fakeClock,
             )
         }
@@ -590,10 +579,7 @@ class EvaluationLlmRunnerAndWorkerTest {
                 repository = repository,
                 classifyUnit = { _, _, _ -> Result.failure(UnsupportedOperationException()) },
                 promptRepository = promptRepository,
-                localLlm = engine,
-                prepareLlm = {
-                    Result.success(LocalLlmStatus.Loaded(engine.modelName, engine.contextSize, engine.kind))
-                },
+                prepareLlm = { Result.success(engine) },
                 clock = fakeClock,
             )
         }

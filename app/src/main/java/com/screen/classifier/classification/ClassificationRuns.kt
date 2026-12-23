@@ -81,15 +81,8 @@ class ClassificationRuns(
 
         val classifier = engines.prepare(run.configuration).getOrElse { return fail(run, it) }
         var processedUnits = units.size - remainingUnits.size
-        val recordedModelName = run.configuration.modelName
-        if (processedUnits > 0 && classifier.modelName != recordedModelName) {
-            return fail(
-                run,
-                IllegalStateException(
-                    "The model changed from $recordedModelName to ${classifier.modelName} while this run was " +
-                        "interrupted. Start a new run to use the new model.",
-                ),
-            )
+        if (processedUnits > 0) {
+            findModelChange(run, classifier)?.let { return fail(run, IllegalStateException(it)) }
         }
 
         if (!store.startRun(run.id, classifier.modelName, processedUnits, units.size)) {
@@ -103,6 +96,22 @@ class ClassificationRuns(
             store.recordResult(run, unit.id, result, processedUnits)
         }
         return complete(run)
+    }
+
+    /** Why an interrupted run cannot resume with [classifier], or null if it has the model of the stored results. */
+    private suspend fun findModelChange(run: StoredClassificationRun, classifier: PreparedClassifier): String? {
+        val recordedModelName = run.configuration.modelName
+        val importedAtMillis = classifier.modelImportedAtMillis
+        val firstResultAtMillis = store.getFirstResultMillis(run.id)
+        val change = when {
+            classifier.modelName != recordedModelName ->
+                "The model changed from $recordedModelName to ${classifier.modelName}"
+            // Same name, but this file did not exist yet when the run got its first result.
+            importedAtMillis != null && firstResultAtMillis != null && importedAtMillis > firstResultAtMillis ->
+                "The model file of $recordedModelName was replaced"
+            else -> return null
+        }
+        return "$change while this run was interrupted. Start a new run to use the new model."
     }
 
     private suspend fun complete(run: StoredClassificationRun): ClassificationOutcome =

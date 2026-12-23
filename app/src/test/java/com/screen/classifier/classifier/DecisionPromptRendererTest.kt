@@ -134,5 +134,5 @@ class DecisionPromptRendererTest {
         instructions: String,
         text: String,
         classes: List<ClassificationPromptClass>,
-    ) = LocalLlmBatchClassifier.classifyUnit(instructions, classes, text, engine.kind, engine)
+    ) = LocalLlmBatchClassifier.classifyUnit(instructions, classes, text, engine)
 }

@@ -75,6 +75,8 @@ class SessionRunStore(
     override suspend fun getClassifiedUnitIds(runId: Long): Set<Long> =
         dao.getClassifiedContentUnitIds(runId).toSet()
 
+    override suspend fun getFirstResultMillis(runId: Long): Long? = dao.getFirstResultMillis(runId)
+
     override suspend fun cancelRunsInProgress(targetId: Long) = dao.cancelRunsInProgress(targetId)
 
     override suspend fun requeueRun(runId: Long) = dao.requeueRun(runId)

@@ -2,9 +2,8 @@ package com.screen.classifier.evaluation
 
 import com.screen.classifier.classifier.LocalLlmBatchClassifier
 import com.screen.classifier.classifier.LocalLlmEngine
-import com.screen.classifier.classifier.LocalLlmGenerationOptions
-import com.screen.classifier.classifier.LocalLlmInference
-import com.screen.classifier.classifier.LocalLlmModelKind
+import com.screen.classifier.classifier.LocalLlmModel
+import com.screen.classifier.classifier.LocalLlmModelChangedException
 import com.screen.classifier.classifier.ZeroShotClassifier
 import com.screen.classifier.classifier.ZeroShotClassifyFn
 import com.screen.classifier.coroutines.runCatchingCancellable
@@ -45,9 +44,7 @@ class EvaluationClassificationRunner(
     private val classifyUnit: ZeroShotClassifyFn = { _, _, _ ->
         Result.failure(IllegalStateException("ONNX classifier is not configured."))
     },
-    private val localLlm: LocalLlmInference? = null,
-    private val llmKind: LocalLlmModelKind = LocalLlmModelKind.GENERATIVE,
-    private val llmContextSize: Int = LocalLlmGenerationOptions.DEFAULT_CONTEXT_SIZE,
+    private val localLlm: LocalLlmModel? = null,
     private val clock: Clock = SystemClock,
 ) {
 
@@ -76,8 +73,6 @@ class EvaluationClassificationRunner(
     ) : this(
         repository = repository,
         localLlm = localLlmEngine,
-        llmKind = localLlmEngine.kind,
-        llmContextSize = localLlmEngine.contextSize,
         clock = clock,
     )
 
@@ -234,11 +229,6 @@ class EvaluationClassificationRunner(
             return EvaluationRunOutcome.Failed(datasetId, 0, units.size, message)
         }
 
-        LocalLlmBatchClassifier.findPromptProblem(llmKind, prompt.classes)?.let { message ->
-            repository.markFailed(datasetId, 0, message)
-            return EvaluationRunOutcome.Failed(datasetId, 0, units.size, message)
-        }
-
         val llm = localLlm
             ?: run {
                 val message = "Local LLM engine is not configured."
@@ -246,7 +236,10 @@ class EvaluationClassificationRunner(
                 return EvaluationRunOutcome.Failed(datasetId, 0, units.size, message)
             }
 
-        val generationOptions = LocalLlmGenerationOptions(contextSize = llmContextSize)
+        LocalLlmBatchClassifier.findPromptProblem(llm.kind, prompt.classes)?.let { message ->
+            repository.markFailed(datasetId, 0, message)
+            return EvaluationRunOutcome.Failed(datasetId, 0, units.size, message)
+        }
 
         // Not cancellable: without the run id, a cancelled run could not be marked cancelled.
         val runId = withContext(NonCancellable) {
@@ -271,9 +264,7 @@ class EvaluationClassificationRunner(
                     instructions = prompt.instructions,
                     classes = prompt.classes,
                     contentUnitText = unit.text,
-                    kind = llmKind,
                     model = llm,
-                    options = generationOptions,
                 )
 
                 currentCoroutineContext().ensureActive()
@@ -321,6 +312,17 @@ class EvaluationClassificationRunner(
                 totalUnits = units.size,
                 runId = runId,
             )
+        } catch (changed: LocalLlmModelChangedException) {
+            val message = changed.message.orEmpty()
+            withContext(NonCancellable) {
+                repository.markRunFailed(
+                    runId = runId,
+                    datasetId = datasetId,
+                    processedUnits = completedCount,
+                    errorMessage = message,
+                )
+            }
+            return EvaluationRunOutcome.Failed(datasetId, completedCount, units.size, message, runId)
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
                 repository.markRunCancelled(

@@ -114,6 +114,17 @@ interface SessionClassificationDao {
 
     @Query(
         """
+        SELECT MIN(scored_at_millis) FROM (
+            SELECT scored_at_millis FROM content_unit_scores WHERE run_id = :runId
+            UNION ALL
+            SELECT scored_at_millis FROM content_unit_llm_predictions WHERE run_id = :runId
+        )
+        """,
+    )
+    suspend fun getFirstResultMillis(runId: Long): Long?
+
+    @Query(
+        """
         UPDATE session_classification_runs
         SET processed_units = :processedUnits
         WHERE id = :runId

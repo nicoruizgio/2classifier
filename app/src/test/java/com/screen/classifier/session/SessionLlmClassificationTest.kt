@@ -15,7 +15,6 @@ import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmGenerationResult
 import com.screen.classifier.classifier.LocalLlmModelKind
 import com.screen.classifier.classifier.LocalLlmPromptInput
-import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.decided
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.ContentUnitRepository
@@ -415,10 +414,7 @@ class SessionLlmClassificationTest {
 
     private fun runs(engine: LocalLlmEngine) = ClassificationRuns(
         store = SessionRunStore(database.sessionClassificationDao(), contentUnitRepository, fakeClock),
-        engines = fakeEngines(
-            loadLocalLlm = { Result.success(LocalLlmStatus.Loaded(engine.modelName, engine.contextSize, engine.kind)) },
-            localLlm = engine,
-        ),
+        engines = fakeEngines(loadLocalLlm = { Result.success(engine) }),
         queue = RecordingWorkQueue(),
     )
 

@@ -81,16 +81,15 @@ object LocalLlmBatchClassifier {
         LocalLlmModelKind.GENERATIVE -> null
     }
 
+    /** Throws [LocalLlmModelChangedException], because the unit must get no result then. */
     suspend fun classifyUnit(
         instructions: String,
         classes: List<ClassificationPromptClass>,
         contentUnitText: String,
-        kind: LocalLlmModelKind,
-        model: LocalLlmInference,
-        options: LocalLlmGenerationOptions = LocalLlmGenerationOptions(),
-    ): LocalLlmUnitClassification = when (kind) {
+        model: LocalLlmModel,
+    ): LocalLlmUnitClassification = when (model.kind) {
         LocalLlmModelKind.DECISION -> decideUnit(instructions, classes, contentUnitText, model)
-        LocalLlmModelKind.GENERATIVE -> generateUnit(instructions, classes, contentUnitText, model, options)
+        LocalLlmModelKind.GENERATIVE -> generateUnit(instructions, classes, contentUnitText, model)
     }
 
     /** The prediction is the most probable class, so there is no invalid output. */
@@ -98,12 +97,12 @@ object LocalLlmBatchClassifier {
         instructions: String,
         classes: List<ClassificationPromptClass>,
         contentUnitText: String,
-        model: LocalLlmInference,
+        model: LocalLlmModel,
     ): LocalLlmUnitClassification {
         val decision = runCatchingCancellable {
             val rendered = DecisionPromptRenderer.render(instructions, classes, contentUnitText)
             model.decide(rendered.input, rendered.options)
-        }.getOrElse { return inferenceError(it.message, it) }
+        }.getOrElse { return inferenceErrorUnlessModelChanged(it) }
 
         return when (decision) {
             is LocalLlmDecisionResult.Failure -> inferenceError(decision.errorMessage)
@@ -127,9 +126,9 @@ object LocalLlmBatchClassifier {
         instructions: String,
         classes: List<ClassificationPromptClass>,
         contentUnitText: String,
-        model: LocalLlmInference,
-        options: LocalLlmGenerationOptions,
+        model: LocalLlmModel,
     ): LocalLlmUnitClassification {
+        val options = LocalLlmGenerationOptions(contextSize = model.contextSize)
         val truncated = buildPromptInput(
             instructions = instructions,
             classes = classes,
@@ -139,7 +138,7 @@ object LocalLlmBatchClassifier {
         val gbnfGrammar = GbnfGrammarBuilder.buildFromClasses(classes)
         val generationResult = runCatchingCancellable {
             model.generate(truncated.toPromptInput(), gbnfGrammar, options)
-        }.getOrElse { return inferenceError(it.message, it, truncated.wasTruncated) }
+        }.getOrElse { return inferenceErrorUnlessModelChanged(it, truncated.wasTruncated) }
 
         return when (generationResult) {
             is LocalLlmGenerationResult.Failure ->
@@ -165,6 +164,9 @@ object LocalLlmBatchClassifier {
             }
         }
     }
+
+    private fun inferenceErrorUnlessModelChanged(error: Throwable, wasTruncated: Boolean = false) =
+        if (error is LocalLlmModelChangedException) throw error else inferenceError(error.message, error, wasTruncated)
 
     private fun inferenceError(
         message: String?,
