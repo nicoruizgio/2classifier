@@ -115,11 +115,14 @@ class EvaluationClassificationWorker(
                     localLlm = model,
                     clock = deps.clock,
                 )
-                runner.runLlm(
+                val probe = PrototypeForegroundProbe(this)
+                probe.start()
+                val llmOutcome = runner.runLlm(
                     datasetId = datasetId,
                     prompt = prompt,
                     modelName = modelName,
                     onProgress = { completed, total ->
+                        probe.onUnit(completed, total)
                         setProgress(
                             workDataOf(
                                 KEY_DATASET_ID to datasetId,
@@ -129,6 +132,8 @@ class EvaluationClassificationWorker(
                         )
                     },
                 )
+                if (model != null) probe.soak(prompt, deps.repository.getUnits(datasetId).map { it.text }, model)
+                llmOutcome
             }
         }
 
