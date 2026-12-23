@@ -1,5 +1,6 @@
 package com.screen.classifier.classifier
 
+import com.screen.classifier.coroutines.runCatchingCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,7 @@ sealed interface LocalLlmStatus {
     data class Loaded(
         val modelName: String,
         val contextSize: Int,
+        val kind: LocalLlmModelKind,
     ) : LocalLlmStatus
     data class Error(val message: String) : LocalLlmStatus
 }
@@ -44,7 +46,7 @@ class LocalLlmManager(
             contextSize = contextSize,
         )
     },
-) {
+) : LocalLlmInference {
     private val mutex = Mutex()
     private var activeEngine: LocalLlmEngine? = null
     private var loadedModelPath: String? = null
@@ -87,12 +89,7 @@ class LocalLlmManager(
     suspend fun ensureModelLoaded(): Result<LocalLlmStatus.Loaded> = mutex.withLock {
         val existing = activeEngine
         if (existing != null) {
-            return@withLock Result.success(
-                LocalLlmStatus.Loaded(
-                    modelName = existing.modelName,
-                    contextSize = existing.contextSize,
-                ),
-            )
+            return@withLock Result.success(existing.toLoadedStatus())
         }
         val loadResult = loadModelUnlocked()
         if (loadResult.isFailure) {
@@ -101,13 +98,7 @@ class LocalLlmManager(
                     ?: IllegalStateException("Failed to load local LLM model."),
             )
         } else {
-            val loaded = activeEngine!!
-            Result.success(
-                LocalLlmStatus.Loaded(
-                    modelName = loaded.modelName,
-                    contextSize = loaded.contextSize,
-                ),
-            )
+            Result.success(activeEngine!!.toLoadedStatus())
         }
     }
 
@@ -118,39 +109,22 @@ class LocalLlmManager(
         }
     }
 
-    suspend fun generate(
+    override suspend fun generate(
         input: LocalLlmPromptInput,
-        gbnfGrammar: String? = null,
-        options: LocalLlmGenerationOptions = LocalLlmGenerationOptions(contextSize = defaultContextSize),
-    ): LocalLlmGenerationResult {
-        val engine = mutex.withLock {
-            if (activeEngine == null) {
-                val loadResult = loadModelUnlocked()
-                if (loadResult.isFailure) {
-                    val err = loadResult.exceptionOrNull()
-                    return LocalLlmGenerationResult.Failure(
-                        errorMessage = err?.message ?: "Failed to load local LLM model.",
-                        cause = err,
-                    )
-                }
-            }
-            activeEngine!!
-        }
+        gbnfGrammar: String?,
+        options: LocalLlmGenerationOptions,
+    ): LocalLlmGenerationResult = runCatchingCancellable {
+        engineLoadingIfNeeded().generate(input, gbnfGrammar, options)
+    }.getOrElse { LocalLlmGenerationResult.Failure(it.message ?: it.javaClass.simpleName, it) }
 
-        return try {
-            engine.generate(
-                input = input,
-                gbnfGrammar = gbnfGrammar,
-                options = options,
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (t: Throwable) {
-            LocalLlmGenerationResult.Failure(
-                errorMessage = t.message ?: t.javaClass.simpleName,
-                cause = t,
-            )
-        }
+    override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+        runCatchingCancellable {
+            engineLoadingIfNeeded().decide(input, options)
+        }.getOrElse { LocalLlmDecisionResult.Failure(it.message ?: it.javaClass.simpleName, it) }
+
+    private suspend fun engineLoadingIfNeeded(): LocalLlmEngine = mutex.withLock {
+        if (activeEngine == null) loadModelUnlocked().getOrThrow()
+        activeEngine!!
     }
 
     suspend fun generate(
@@ -185,10 +159,7 @@ class LocalLlmManager(
             loadedModelPath = gguf.file.absolutePath
             loadedModelLastModified = gguf.file.lastModified()
             loadedModelSizeBytes = gguf.sizeBytes
-            _status.value = LocalLlmStatus.Loaded(
-                modelName = engine.modelName,
-                contextSize = engine.contextSize,
-            )
+            _status.value = engine.toLoadedStatus()
             Result.success(Unit)
         } catch (cancelled: CancellationException) {
             closeActiveUnlocked()
@@ -201,6 +172,8 @@ class LocalLlmManager(
             Result.failure(t)
         }
     }
+
+    private fun LocalLlmEngine.toLoadedStatus() = LocalLlmStatus.Loaded(modelName, contextSize, kind)
 
     private fun closeActiveUnlocked() {
         runCatching { activeEngine?.close() }

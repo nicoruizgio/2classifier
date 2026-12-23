@@ -479,9 +479,8 @@ class LocalLlmSetupViewModel(
                     instructions = prompt.instructions,
                     classes = prompt.classes,
                     contentUnitText = text,
-                    generate = { input, grammar, options ->
-                        localLlmManager.generate(input, grammar, options)
-                    },
+                    kind = loaded.kind,
+                    model = localLlmManager,
                     options = LocalLlmGenerationOptions(contextSize = loaded.contextSize),
                 )
             }

@@ -2,8 +2,8 @@ package com.screen.classifier.classification
 
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.LocalLlmBatchClassifier
-import com.screen.classifier.classifier.LocalLlmGenerateFn
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
+import com.screen.classifier.classifier.LocalLlmInference
 import com.screen.classifier.classifier.LocalLlmManager
 import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.ZeroShotClassifyFn
@@ -20,7 +20,7 @@ class ClassifierEngines(
     private val currentZeroShotModelName: () -> String?,
     private val classifyZeroShot: ZeroShotClassifyFn,
     private val loadLocalLlm: suspend () -> Result<LocalLlmStatus.Loaded>,
-    private val generateLocalLlm: LocalLlmGenerateFn,
+    private val localLlm: LocalLlmInference,
 ) {
     constructor(classifierManager: ClassifierManager, localLlmManager: LocalLlmManager) : this(
         currentZeroShotModelName = { classifierManager.modelStore.snapshot.value.onnxModel?.name },
@@ -28,7 +28,7 @@ class ClassifierEngines(
             classifierManager.classify(text, candidateLabels, hypothesisTemplate)
         },
         loadLocalLlm = { localLlmManager.ensureModelLoaded() },
-        generateLocalLlm = { input, grammar, options -> localLlmManager.generate(input, grammar, options) },
+        localLlm = localLlmManager,
     )
 
     suspend fun prepare(configuration: ClassifierConfiguration): Result<PreparedClassifier> =
@@ -64,7 +64,8 @@ class ClassifierEngines(
                     instructions = configuration.instructions,
                     classes = configuration.classes,
                     contentUnitText = text,
-                    generate = generateLocalLlm,
+                    kind = loaded.kind,
+                    model = localLlm,
                     options = options,
                 )
                 Result.success(UnitResult.Prediction(classification))

@@ -12,7 +12,9 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
 import com.screen.classifier.classifier.LabelScore
 import com.screen.classifier.classifier.LocalLlmGenerationResult
+import com.screen.classifier.classifier.LocalLlmModelKind
 import com.screen.classifier.classifier.LocalLlmStatus
+import com.screen.classifier.classifier.generativeLlm
 import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
@@ -203,7 +205,7 @@ class EvaluationClassificationCancellationTest {
         val completedRun = completeRun(datasetId)
         val interruptedRun = interruptRun(datasetId)
         val worker = llmWorker(datasetId, completedRun.promptId!!) {
-            Result.success(LocalLlmStatus.Loaded("model.gguf", contextSize = 2048))
+            Result.success(LocalLlmStatus.Loaded("model.gguf", contextSize = 2048, kind = LocalLlmModelKind.GENERATIVE))
         }
 
         assertTrue(worker.doWork() is ListenableWorker.Result.Success)
@@ -325,7 +327,7 @@ class EvaluationClassificationCancellationTest {
                 repository = repository,
                 classifyUnit = { _, _, _ -> error("Not used by Local LLM runs.") },
                 promptRepository = ClassificationPromptRepository(database.classificationPromptDao()),
-                generateLlm = { _, _, _ -> LocalLlmGenerationResult.Success("1") },
+                localLlm = generativeLlm { _, _, _ -> LocalLlmGenerationResult.Success("1") },
                 prepareLlm = prepareLlm,
             )
         }
@@ -452,7 +454,7 @@ class EvaluationClassificationCancellationTest {
 
     private fun runner(repository: EvaluationDatasetRepository) = EvaluationClassificationRunner(
         repository = repository,
-        generateLlm = { _, _, _ -> LocalLlmGenerationResult.Success("1") },
+        localLlm = generativeLlm { _, _, _ -> LocalLlmGenerationResult.Success("1") },
     )
 
     private suspend fun createDataset(): Long {

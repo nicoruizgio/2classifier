@@ -26,6 +26,8 @@ class LlamaCppEngineTest {
 
             val fakeBridge = object : LlamaCppNativeBridge {
                 override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 42L
+                override fun readDecisionType(modelPath: String): String? = null
+                override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? = null
                 override fun allowedCores(): Int = 4
                 override fun setThreadCount(handle: Long, threads: Int) = Unit
                 override fun freeModel(handle: Long) = Unit
@@ -89,6 +91,8 @@ class LlamaCppEngineTest {
         var freeCount = 0
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 77L
+            override fun readDecisionType(modelPath: String): String? = null
+            override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? = null
             override fun allowedCores(): Int = 4
             override fun setThreadCount(handle: Long, threads: Int) = Unit
             override fun freeModel(handle: Long) {
@@ -140,6 +144,8 @@ class LlamaCppEngineTest {
 
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 99L
+            override fun readDecisionType(modelPath: String): String? = null
+            override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? = null
             override fun allowedCores(): Int = 4
             override fun setThreadCount(handle: Long, threads: Int) = Unit
             override fun freeModel(handle: Long) {
@@ -200,6 +206,8 @@ class LlamaCppEngineTest {
     fun `generate rethrows CancellationException instead of returning Failure`() = runTest {
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 55L
+            override fun readDecisionType(modelPath: String): String? = null
+            override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? = null
             override fun allowedCores(): Int = 4
             override fun setThreadCount(handle: Long, threads: Int) = Unit
             override fun freeModel(handle: Long) = Unit
@@ -241,6 +249,8 @@ class LlamaCppEngineTest {
         val calls = AtomicInteger(0)
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 66L
+            override fun readDecisionType(modelPath: String): String? = null
+            override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? = null
             override fun allowedCores(): Int = 4
             override fun setThreadCount(handle: Long, threads: Int) = Unit
             override fun freeModel(handle: Long) = Unit
@@ -308,6 +318,8 @@ class LlamaCppEngineTest {
         val threadsUsed = mutableListOf<Int?>()
         val fakeBridge = object : LlamaCppNativeBridge {
             override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 88L
+            override fun readDecisionType(modelPath: String): String? = null
+            override fun decide(handle: Long, prompt: String, options: List<String>): FloatArray? = null
             override fun allowedCores(): Int = coresNow
             override fun setThreadCount(handle: Long, threads: Int) {
                 assertEquals(88L, handle)

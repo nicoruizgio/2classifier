@@ -47,3 +47,22 @@ A change is native when it touches `app/src/main/cpp/`, the `llama.cpp` version,
 
 - `native build: passed`, after the native build command above succeeded on the final code
 - `native build: NOT RUN`, with the reason
+
+## Checking d1-2B against `llama.cpp`'s server
+
+Do this when you change `app/src/main/cpp/decision.cpp` or `DecisionPromptRenderer`. The app and the server must use the same CPU build: Metal alone changes probabilities by up to 0.016.
+
+1. Build `llama-server` from the pinned `llama.cpp` with `-DCMAKE_BUILD_TYPE=Release -DGGML_METAL=OFF`.
+2. Compile `llama_classifier_jni.cpp` and `decision.cpp` for your computer as `libllama_classifier_jni`, linked to the `llama`, `ggml` and `ggml-base` libraries of that build. Put it on the tests' `java.library.path`.
+3. Run the app's native code on the test texts:
+
+   ```bash
+   LOCAL_LLM_D1_GGUF_PATH=/path/to/d1-2B-Q4_0.gguf \
+   ./gradlew testDebugUnitTest --tests "*LocalLlmDecisionIntegrationTest*" --rerun
+   ```
+
+4. Compare. It fails if a class differs or a probability differs by more than 0.01:
+
+   ```bash
+   python3 scripts/d1_reference.py --server /path/to/llama-server --model /path/to/d1-2B-Q4_0.gguf
+   ```

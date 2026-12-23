@@ -15,7 +15,7 @@ import kotlin.system.measureTimeMillis
 
 /**
  * Opt-in integration test exercising the real native `llama.cpp` JNI engine ([LlamaCppEngine])
- * against a local `.gguf` model on disk (e.g., `Qwen3-1.7B-Q8_0.gguf`).
+ * against a local chat-style `.gguf` model on disk (e.g., `Qwen3-1.7B-Q8_0.gguf`).
  *
  * Mirrors [OnnxZeroShotClassifierIntegrationTest]: skips cleanly when no `.gguf` model or native
  * library is present in the local test environment.
@@ -149,7 +149,10 @@ class LocalLlmIntegrationTest {
 
         val candidateDirs = listOf(File("exported_llm"), File("../exported_llm"))
         for (dir in candidateDirs) {
-            val match = dir.listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".gguf", ignoreCase = true) }
+            // d1-2B cannot generate text: see LocalLlmDecisionIntegrationTest.
+            val match = dir.listFiles()?.firstOrNull {
+                it.isFile && it.name.endsWith(".gguf", ignoreCase = true) && !it.name.startsWith("d1-")
+            }
             if (match != null) return match
         }
         return null

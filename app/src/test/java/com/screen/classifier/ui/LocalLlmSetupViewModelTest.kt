@@ -5,13 +5,17 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.screen.classifier.classifier.FakeDecisionEngine
+import com.screen.classifier.classifier.LocalLlmDecisionResult
 import com.screen.classifier.classifier.LocalLlmEngine
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmGenerationResult
 import com.screen.classifier.classifier.LocalLlmManager
 import com.screen.classifier.classifier.LocalLlmModelStore
+import com.screen.classifier.classifier.LocalLlmModelKind
 import com.screen.classifier.classifier.LocalLlmPromptInput
 import com.screen.classifier.classifier.LocalLlmStatus
+import com.screen.classifier.classifier.decided
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.local.AppDatabase
 import com.screen.classifier.domain.ClassificationPromptClass
@@ -438,6 +442,40 @@ class LocalLlmSetupViewModelTest {
     }
 
     @Test
+    fun adHocTestAsksADecisionModelAsARunDoes() = runBlocking {
+        withTimeout(10_000L) {
+            modelStore.importStream(
+                input = ByteArrayInputStream("GGUF_FAKE_BYTES".toByteArray()),
+                targetFileName = "d1-2B-Q4_0.gguf",
+            )
+            val manager = LocalLlmManager(
+                modelStore = modelStore,
+                loader = { _, _ -> FakeDecisionEngine { _, _ -> decided(0.2f, 0.8f) } },
+            )
+            val prompt = promptRepository.createPrompt(
+                ClassificationPromptDraft(
+                    name = "Political Binary",
+                    instructions = "Decide if this Instagram post is political.",
+                    classes = listOf(
+                        ClassificationPromptClass(label = "political", code = "1"),
+                        ClassificationPromptClass(label = "non-political", code = "2"),
+                    ),
+                ),
+            )
+            val viewModel = createViewModel(manager)
+            viewModel.uiState.first { it.selectedTestPromptId == prompt.id }
+
+            viewModel.updateTestText("Great coffee today!")
+            viewModel.runAdHocTest()
+
+            val parsed = viewModel.uiState.first { !it.isRunningTest && it.lastTestResult != null }
+                .lastTestResult as LocalLlmAdHocTestResult.Parsed
+            assertEquals("non-political", parsed.label)
+            assertEquals("2", parsed.code)
+        }
+    }
+
+    @Test
     fun adHocTestShowsWhyTheModelCouldNotLoad() = runBlocking {
         withTimeout(10_000L) {
             val prompt = promptRepository.createPrompt(
@@ -469,6 +507,7 @@ class LocalLlmSetupViewModelTest {
         private val onGenerate: (LocalLlmPromptInput, String?, LocalLlmGenerationOptions) -> LocalLlmGenerationResult =
             { _, _, _ -> LocalLlmGenerationResult.Success(rawOutput = "1") },
     ) : LocalLlmEngine {
+        override val kind = LocalLlmModelKind.GENERATIVE
 
         val calls = mutableListOf<Triple<LocalLlmPromptInput, String?, LocalLlmGenerationOptions>>()
 
@@ -480,6 +519,9 @@ class LocalLlmSetupViewModelTest {
             calls += Triple(input, gbnfGrammar, options)
             return onGenerate(input, gbnfGrammar, options)
         }
+
+        override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+            error("Not used")
 
         override fun close() = Unit
     }

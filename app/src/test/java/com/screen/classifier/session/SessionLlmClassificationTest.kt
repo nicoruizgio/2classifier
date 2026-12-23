@@ -8,11 +8,15 @@ import com.screen.classifier.classification.ClassificationRuns
 import com.screen.classifier.classification.ClassifierConfiguration
 import com.screen.classifier.classification.RecordingWorkQueue
 import com.screen.classifier.classification.fakeEngines
+import com.screen.classifier.classifier.FakeDecisionEngine
+import com.screen.classifier.classifier.LocalLlmDecisionResult
 import com.screen.classifier.classifier.LocalLlmEngine
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmGenerationResult
+import com.screen.classifier.classifier.LocalLlmModelKind
 import com.screen.classifier.classifier.LocalLlmPromptInput
 import com.screen.classifier.classifier.LocalLlmStatus
+import com.screen.classifier.classifier.decided
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.SessionClassificationRepository
@@ -28,6 +32,7 @@ import com.screen.classifier.domain.LlmParseStatus
 import com.screen.classifier.domain.ParsedContentUnit
 import com.screen.classifier.domain.SessionClassificationStatus
 import com.screen.classifier.session.SessionRunStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -186,11 +191,134 @@ class SessionLlmClassificationTest {
         assertTrue(fakeEngine.recordedInputs[4].unitSuffix.length < hugeText.length)
     }
 
+    @Test
+    fun decisionModelRunStoresTheMostProbableClassOfTwo() = runTest {
+        val session = recordSession("Parliament passes new tax law.", "Sourdough starter guide.")
+        val engine = FakeDecisionEngine { input, _ ->
+            if ("Parliament" in input.fullPrompt) decided(0.9f, 0.1f) else decided(0.2f, 0.8f)
+        }
+        val runs = runs(engine)
+        val runId = runs.request(
+            session,
+            ClassifierConfiguration.LocalLlm(engine.modelName, createBinaryPoliticalPrompt()),
+        )
+
+        assertEquals(ClassificationOutcome.Completed, runs.execute(runId))
+
+        assertEquals(
+            listOf(StoredPrediction("1", "political", "1"), StoredPrediction("2", "non-political", "2")),
+            storedPredictions(session, runId),
+        )
+    }
+
+    @Test
+    fun decisionModelRunStoresTheMostProbableClassOfMoreThanTwo() = runTest {
+        val session = recordSession("Match report", "Train trip to Vienna")
+        val prompt = promptRepository.createPrompt(
+            ClassificationPromptDraft(
+                name = "Topics",
+                instructions = "Choose the main topic.",
+                classes = listOf(
+                    ClassificationPromptClass("politics", "pol"),
+                    ClassificationPromptClass("sports", "7"),
+                    ClassificationPromptClass("travel", "A"),
+                ),
+            ),
+        )
+        val engine = FakeDecisionEngine { input, _ ->
+            if ("Match" in input.fullPrompt) decided(0.3f, 0.4f, 0.3f) else decided(0.1f, 0.2f, 0.7f)
+        }
+        val runs = runs(engine)
+        val runId = runs.request(session, ClassifierConfiguration.LocalLlm(engine.modelName, prompt))
+
+        assertEquals(ClassificationOutcome.Completed, runs.execute(runId))
+
+        assertEquals(
+            listOf(StoredPrediction("7", "sports", "7"), StoredPrediction("A", "travel", "A")),
+            storedPredictions(session, runId),
+        )
+    }
+
+    @Test
+    fun decisionModelRunRecordsAFailedUnitAndContinues() = runTest {
+        val session = recordSession("Unit 1", "Unit 2 fails", "Unit 3 throws", "Unit 4")
+        val engine = FakeDecisionEngine { input, _ ->
+            when {
+                "fails" in input.fullPrompt -> LocalLlmDecisionResult.Failure("The prompt does not fit.")
+                "throws" in input.fullPrompt -> throw IllegalStateException("JNI fault")
+                else -> decided(0.9f, 0.1f)
+            }
+        }
+        val runs = runs(engine)
+        val runId = runs.request(
+            session,
+            ClassifierConfiguration.LocalLlm(engine.modelName, createBinaryPoliticalPrompt()),
+        )
+
+        assertEquals(ClassificationOutcome.Completed, runs.execute(runId))
+
+        val error = LlmParseStatus.INFERENCE_ERROR
+        assertEquals(
+            listOf(
+                StoredPrediction("1", "political", "1"),
+                StoredPrediction(null, null, "The prompt does not fit.", error),
+                StoredPrediction(null, null, "JNI fault", error),
+                StoredPrediction("1", "political", "1"),
+            ),
+            storedPredictions(session, runId),
+        )
+    }
+
+    @Test
+    fun runInterruptedUnderAGenerativeModelDoesNotResumeUnderADecisionModel() = runTest {
+        val session = recordSession("Unit 1", "Unit 2")
+        val qwen = RecordingFakeLocalLlmEngine("Qwen3-1.7B-Q8_0.gguf") { input, _ ->
+            if ("Unit 2" in input.unitSuffix) throw CancellationException("Worker stopped")
+            LocalLlmGenerationResult.Success("1")
+        }
+        val runId = runs(qwen).request(
+            session,
+            ClassifierConfiguration.LocalLlm(qwen.modelName, createBinaryPoliticalPrompt()),
+        )
+        assertTrue(runCatching { runs(qwen).execute(runId) }.exceptionOrNull() is CancellationException)
+
+        val d1 = FakeDecisionEngine { _, _ -> decided(0.9f, 0.1f) }
+        val outcome = runs(d1).execute(runId) as ClassificationOutcome.Failed
+
+        assertTrue(outcome.errorMessage, "Qwen3-1.7B-Q8_0.gguf to d1-2B-Q4_0.gguf" in outcome.errorMessage)
+        assertEquals(emptyList<String>(), d1.prompts)
+        assertEquals(listOf(StoredPrediction("1", "political", "1")), storedPredictions(session, runId))
+    }
+
+    private data class StoredPrediction(
+        val code: String?,
+        val label: String?,
+        val rawOutput: String,
+        val status: LlmParseStatus = LlmParseStatus.VALID,
+    )
+
+    /** In the order of the Session's Content Units. */
+    private suspend fun storedPredictions(sessionId: Long, runId: Long): List<StoredPrediction> {
+        val predictions = classificationRepository.getLlmPredictionsForRun(runId).associateBy { it.contentUnitId }
+        return contentUnitRepository.getContentUnitsForSession(sessionId).mapNotNull { predictions[it.id] }
+            .map { StoredPrediction(it.predictedCode, it.predictedLabel, it.rawOutput, it.parseStatus) }
+    }
+
+    private suspend fun recordSession(vararg texts: String): Long {
+        val session = sessionRepository.startSession(startedAtMillis = 1_700_000_000_000L)
+        contentUnitRepository.recordContentUnits(
+            sessionId = session.id,
+            units = texts.map { ParsedContentUnit(ContentType.FEED_POST, it, "author", false) },
+            capturedAtMillis = 1_700_000_005_000L,
+        )
+        return session.id
+    }
+
     private fun runs(engine: LocalLlmEngine) = ClassificationRuns(
         store = SessionRunStore(database.sessionClassificationDao(), contentUnitRepository, fakeClock),
         engines = fakeEngines(
-            loadLocalLlm = { Result.success(LocalLlmStatus.Loaded(engine.modelName, engine.contextSize)) },
-            generateLocalLlm = { input, grammar, options -> engine.generate(input, grammar, options) },
+            loadLocalLlm = { Result.success(LocalLlmStatus.Loaded(engine.modelName, engine.contextSize, engine.kind)) },
+            localLlm = engine,
         ),
         queue = RecordingWorkQueue(),
     )
@@ -213,6 +341,7 @@ class SessionLlmClassificationTest {
         override val contextSize: Int = LocalLlmGenerationOptions.DEFAULT_CONTEXT_SIZE,
         private val responder: (LocalLlmPromptInput, String?) -> LocalLlmGenerationResult,
     ) : LocalLlmEngine {
+        override val kind = LocalLlmModelKind.GENERATIVE
         val recordedInputs = mutableListOf<LocalLlmPromptInput>()
         val recordedGrammars = mutableListOf<String?>()
 
@@ -225,6 +354,9 @@ class SessionLlmClassificationTest {
             recordedGrammars += gbnfGrammar
             return responder(input, gbnfGrammar)
         }
+
+        override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+            error("Not used")
 
         override fun close() = Unit
     }

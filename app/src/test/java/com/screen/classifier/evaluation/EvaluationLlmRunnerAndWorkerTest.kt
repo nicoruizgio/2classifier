@@ -7,13 +7,18 @@ import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.workDataOf
 import com.screen.classifier.classifier.LabelScore
+import com.screen.classifier.classifier.FakeDecisionEngine
+import com.screen.classifier.classifier.LocalLlmDecisionResult
 import com.screen.classifier.classifier.LocalLlmEngine
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.LocalLlmGenerationResult
+import com.screen.classifier.classifier.LocalLlmModelKind
 import com.screen.classifier.classifier.LocalLlmPromptInput
 import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.classifier.ZeroShotClassifier
+import com.screen.classifier.classifier.decided
+import com.screen.classifier.classifier.generativeLlm
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
@@ -236,9 +241,7 @@ class EvaluationLlmRunnerAndWorkerTest {
             classifyUnit = { text, labels, template ->
                 runCatching { fakeOnnx.classify(text, labels, template) }
             },
-            generateLlm = { input, grammar, options ->
-                fakeLlm.generate(input, grammar, options)
-            },
+            localLlm = fakeLlm,
             clock = fakeClock,
         )
 
@@ -340,7 +343,7 @@ class EvaluationLlmRunnerAndWorkerTest {
         val runner = EvaluationClassificationRunner(
             repository = repository,
             classifyUnit = { _, _, _ -> Result.failure(UnsupportedOperationException()) },
-            generateLlm = { _, _, _ ->
+            localLlm = generativeLlm { _, _, _ ->
                 calls++
                 if (calls == 2) {
                     firstDone.complete(Unit)
@@ -399,13 +402,14 @@ class EvaluationLlmRunnerAndWorkerTest {
                 repository = repository,
                 classifyUnit = { _, _, _ -> Result.failure(UnsupportedOperationException()) },
                 promptRepository = promptRepository,
-                generateLlm = { input, grammar, options -> fakeEngine.generate(input, grammar, options) },
+                localLlm = fakeEngine,
                 llmContextSize = fakeEngine.contextSize,
                 prepareLlm = {
                     Result.success(
                         LocalLlmStatus.Loaded(
                             modelName = fakeEngine.modelName,
                             contextSize = fakeEngine.contextSize,
+                            kind = fakeEngine.kind,
                         ),
                     )
                 },
@@ -437,6 +441,105 @@ class EvaluationLlmRunnerAndWorkerTest {
         assertEquals(2, repository.getLlmPredictionsForRun(runId).size)
     }
 
+    @Test
+    fun decisionModelRunStoresPredictionsOfACsvBackedDataset() = runTest {
+        val csv = """
+            text,labels
+            "Parliament passes new election law.",political
+            "Homemade sourdough bread recipe.",
+        """.trimIndent()
+        val parsed = (EvaluationCsvParser.parse(csv) as EvaluationCsvParseResult.Success).dataset
+        val datasetId = repository.importDataset("CSV d1 Eval", "csv_d1.csv", parsed)
+        val engine = politicalDecisionEngine()
+
+        val outcome = EvaluationClassificationRunner(repository, engine, fakeClock)
+            .runLlm(datasetId, createBinaryPoliticalPrompt(), engine.modelName) as EvaluationRunOutcome.Completed
+
+        val predictions = repository.getLlmPredictionsForRun(outcome.runId!!).associateBy { it.unitId }
+        assertEquals(
+            listOf("1" to "political", "2" to "non-political"),
+            repository.getUnits(datasetId).map { predictions[it.id]!!.predictedCode to predictions[it.id]!!.predictedLabel },
+        )
+    }
+
+    @Test
+    fun decisionModelRunStoresPredictionsOfASessionBackedDatasetWithThreeClasses() = runTest {
+        val session = sessionRepository.startSession(startedAtMillis = 1_700_000_000_000L)
+        contentUnitRepository.recordContentUnits(
+            sessionId = session.id,
+            units = listOf(
+                ParsedContentUnit(ContentType.FEED_POST, "Parliament votes.", "news", false),
+                ParsedContentUnit(ContentType.REEL, "Guitar tutorial for beginners.", "music", false),
+            ),
+            capturedAtMillis = 1_700_000_005_000L,
+        )
+        val datasetId = repository.createSessionDataset("Session d1 Eval", listOf(session.id), listOf("politics"))
+        val prompt = promptRepository.createPrompt(
+            ClassificationPromptDraft(
+                name = "Topics",
+                instructions = "Choose the main topic.",
+                classes = listOf(
+                    ClassificationPromptClass("sports", "s"),
+                    ClassificationPromptClass("politics", "p"),
+                    ClassificationPromptClass("music", "m"),
+                ),
+            ),
+        )
+        val engine = FakeDecisionEngine { input, _ ->
+            if ("Parliament" in input.fullPrompt) decided(0.1f, 0.7f, 0.2f) else decided(0.1f, 0.2f, 0.7f)
+        }
+
+        val outcome = EvaluationClassificationRunner(repository, engine, fakeClock)
+            .runLlm(datasetId, prompt, engine.modelName) as EvaluationRunOutcome.Completed
+
+        val predictions = repository.getSessionLlmPredictionsForRun(outcome.runId!!).associateBy { it.unitId }
+        assertEquals(
+            listOf("p" to "politics", "m" to "music"),
+            repository.getSessionContentUnits(datasetId)
+                .map { predictions[it.id]!!.predictedCode to predictions[it.id]!!.predictedLabel },
+        )
+    }
+
+    @Test
+    fun workerRunsADecisionModel() = runTest {
+        val csv = "text,labels\n\"Baking bread at home.\","
+        val parsed = (EvaluationCsvParser.parse(csv) as EvaluationCsvParseResult.Success).dataset
+        val datasetId = repository.importDataset("Worker d1 Eval", "worker_d1.csv", parsed)
+        val prompt = createBinaryPoliticalPrompt()
+        val engine = politicalDecisionEngine()
+        EvaluationClassificationWorker.dependenciesProvider = {
+            EvaluationWorkerDependencies(
+                repository = repository,
+                classifyUnit = { _, _, _ -> Result.failure(UnsupportedOperationException()) },
+                promptRepository = promptRepository,
+                localLlm = engine,
+                prepareLlm = {
+                    Result.success(LocalLlmStatus.Loaded(engine.modelName, engine.contextSize, engine.kind))
+                },
+                clock = fakeClock,
+            )
+        }
+
+        val result = TestListenableWorkerBuilder<EvaluationClassificationWorker>(context)
+            .setInputData(
+                workDataOf(
+                    EvaluationClassificationWorker.KEY_DATASET_ID to datasetId,
+                    EvaluationClassificationWorker.KEY_BACKEND_TYPE to ClassifierBackendType.LOCAL_LLM.name,
+                    EvaluationClassificationWorker.KEY_PROMPT_ID to prompt.id,
+                ),
+            )
+            .build()
+            .doWork()
+
+        val runId = (result as ListenableWorker.Result.Success).outputData
+            .getLong(EvaluationClassificationWorker.KEY_RUN_ID, -1L)
+        assertEquals("2", repository.getLlmPredictionsForRun(runId).single().predictedCode)
+    }
+
+    private fun politicalDecisionEngine() = FakeDecisionEngine { input, _ ->
+        if ("Parliament" in input.fullPrompt) decided(0.9f, 0.1f) else decided(0.2f, 0.8f)
+    }
+
     private suspend fun createBinaryPoliticalPrompt(): ClassificationPrompt =
         promptRepository.createPrompt(
             ClassificationPromptDraft(
@@ -455,6 +558,7 @@ class EvaluationLlmRunnerAndWorkerTest {
         override val contextSize: Int = LocalLlmGenerationOptions.DEFAULT_CONTEXT_SIZE,
         private val responder: (LocalLlmPromptInput, String?) -> LocalLlmGenerationResult,
     ) : LocalLlmEngine {
+        override val kind = LocalLlmModelKind.GENERATIVE
         val recordedInputs = mutableListOf<LocalLlmPromptInput>()
         val recordedGrammars = mutableListOf<String?>()
 
@@ -467,6 +571,9 @@ class EvaluationLlmRunnerAndWorkerTest {
             recordedGrammars += gbnfGrammar
             return responder(input, gbnfGrammar)
         }
+
+        override suspend fun decide(input: LocalLlmPromptInput, options: List<String>): LocalLlmDecisionResult =
+            error("Not used")
 
         override fun close() = Unit
     }
