@@ -1,0 +1,4 @@
+# Only the cancellation rule is enabled; detekt's default rule sets are off in app/build.gradle.kts.
+cancellation:
+  SwallowedCancellation:
+    active: true

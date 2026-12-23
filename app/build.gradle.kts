@@ -1,9 +1,30 @@
+import com.android.build.api.artifact.SingleArtifact
 import java.util.Properties
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
+    id("dev.detekt")
+}
+
+detekt {
+    config.setFrom(rootProject.file("config/detekt/detekt.yml"))
+    disableDefaultRuleSets = true
+}
+
+// The plain `detekt` task has no type information, so it would skip the cancellation rule and pass.
+tasks.named("detekt") {
+    enabled = false
+    dependsOn("detektDebug")
+}
+
+// detekt reads the generated Room sources without declaring that it needs them (as of 2.0.0-alpha.7).
+tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
+    when (name) {
+        "detektDebug" -> dependsOn("kspDebugKotlin")
+        "detektRelease" -> dependsOn("kspReleaseKotlin")
+    }
 }
 
 val localProps = Properties().apply {
@@ -15,14 +36,25 @@ val localProps = Properties().apply {
 val androidSdkDir: File? = (localProps.getProperty("sdk.dir") ?: System.getenv("ANDROID_HOME"))
     ?.takeIf { it.isNotBlank() }
     ?.let(::File)
-val hasLocalNdkAndCmake = androidSdkDir != null &&
-    File(androidSdkDir, "ndk").listFiles()?.any { it.isDirectory } == true &&
-    File(androidSdkDir, "cmake").listFiles()?.any { it.isDirectory } == true
+val nativeNdkVersion = providers.gradleProperty("nativeNdkVersion").get()
+val nativeCmakeVersion = providers.gradleProperty("nativeCmakeVersion").get()
+val missingNativeTools = listOf("ndk" to nativeNdkVersion, "cmake" to nativeCmakeVersion)
+    .filterNot { (tool, version) -> androidSdkDir?.resolve("$tool/$version")?.isDirectory == true }
 val llamaCppSourcePresent = file("src/main/cpp/llama.cpp/CMakeLists.txt").isFile
-val enableNativeLlm = providers.gradleProperty("enableNativeLlm")
+val enableNativeLlmProperty = providers.gradleProperty("enableNativeLlm")
+val enableNativeLlm = enableNativeLlmProperty
     .map { it.equals("true", ignoreCase = true) }
-    .orElse(llamaCppSourcePresent && hasLocalNdkAndCmake)
+    .orElse(llamaCppSourcePresent && missingNativeTools.isEmpty())
     .get()
+
+if (!enableNativeLlmProperty.isPresent && llamaCppSourcePresent && missingNativeTools.isNotEmpty()) {
+    logger.warn(
+        "WARNING: llama.cpp is checked out, but this build leaves out the native library. " +
+            "Missing from the Android SDK (${androidSdkDir ?: "location not set"}): " +
+            missingNativeTools.joinToString { (tool, version) -> "$tool $version" } +
+            ". See docs/local-llm-setup.md.",
+    )
+}
 
 android {
     namespace = "com.screen.classifier"
@@ -54,10 +86,11 @@ android {
     }
 
     if (enableNativeLlm) {
+        ndkVersion = nativeNdkVersion
         externalNativeBuild {
             cmake {
                 path = file("src/main/cpp/CMakeLists.txt")
-                version = "3.22.1"
+                version = nativeCmakeVersion
             }
         }
     }
@@ -88,7 +121,25 @@ android {
     }
 }
 
+// MergedManifestPermissionsTest reads the merged manifest of every variant, whichever variant it runs for.
+// As task inputs, they are regenerated when stale, and a missing one fails the build.
+androidComponents {
+    onVariants { variant ->
+        val manifest = MergedManifestArgument(variant.name, variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+        tasks.withType<Test>().configureEach { jvmArgumentProviders += manifest }
+    }
+}
+
+class MergedManifestArgument(
+    @get:Input val variantName: String,
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) val manifest: Provider<RegularFile>,
+) : CommandLineArgumentProvider {
+    override fun asArguments() = listOf("-DmergedManifest.$variantName=${manifest.get().asFile.absolutePath}")
+}
+
 dependencies {
+    detektPlugins(project(":detekt-rules"))
+
     val composeBom = platform("androidx.compose:compose-bom:2026.02.01")
     implementation(composeBom)
     androidTestImplementation(composeBom)

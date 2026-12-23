@@ -25,8 +25,9 @@ class OnnxZeroShotClassifier private constructor(
 ) : ZeroShotClassifier {
 
     private val mutex = Mutex()
-    @Volatile
+    private val sessionLock = Any()
     private var closed = false
+    private var classifying = false
 
     override suspend fun classify(
         text: String,
@@ -38,22 +39,33 @@ class OnnxZeroShotClassifier private constructor(
 
         return withContext(inferenceDispatcher) {
             mutex.withLock {
-                check(!closed) { "OnnxZeroShotClassifier has been closed." }
+                synchronized(sessionLock) {
+                    check(!closed) { "OnnxZeroShotClassifier has been closed." }
+                    classifying = true
+                }
 
-                val scores = cleanedLabels.map { label ->
-                    val hypothesis = formatHypothesis(hypothesisTemplate, label)
-                    val encoded = tokenizer.encodePair(
-                        premise = text,
-                        hypothesis = hypothesis,
-                        maxLength = config.maxLength,
-                    )
-                    val logits = runInference(encoded)
-                    val probability = computeEntailmentProbability(
-                        logits = logits,
-                        entailmentId = config.entailmentId,
-                        contradictionId = config.contradictionId,
-                    )
-                    LabelScore(label = label, probability = probability)
+                val scores = try {
+                    cleanedLabels.map { label ->
+                        val hypothesis = formatHypothesis(hypothesisTemplate, label)
+                        val encoded = tokenizer.encodePair(
+                            premise = text,
+                            hypothesis = hypothesis,
+                            maxLength = config.maxLength,
+                        )
+                        val logits = runInference(encoded)
+                        val probability = computeEntailmentProbability(
+                            logits = logits,
+                            entailmentId = config.entailmentId,
+                            contradictionId = config.contradictionId,
+                        )
+                        LabelScore(label = label, probability = probability)
+                    }
+                } finally {
+                    val closeNow = synchronized(sessionLock) {
+                        classifying = false
+                        closed
+                    }
+                    if (closeNow) session.close()
                 }
 
                 ZeroShotClassificationResult(
@@ -106,11 +118,14 @@ class OnnxZeroShotClassifier private constructor(
         }
     }
 
+    /** Never waits: if a classification is running, it closes the session when it finishes. */
     override fun close() {
-        if (!closed) {
+        val closeNow = synchronized(sessionLock) {
+            val firstClose = !closed
             closed = true
-            session.close()
+            firstClose && !classifying
         }
+        if (closeNow) session.close()
     }
 
     companion object {

@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.screen.classifier.classifier.LocalLlmModelStore
 import com.screen.classifier.classifier.LocalLlmStatus
 import com.screen.classifier.classifier.StoredModelFile
 import com.screen.classifier.domain.ClassificationPrompt
@@ -325,7 +326,7 @@ private fun LocalLlmStatusCard(
                 status is LocalLlmStatus.ReadyToLoad ->
                     "${status.modelName} (${formatGgufSize(status.sizeBytes)})"
                 status is LocalLlmStatus.Error -> status.message
-                else -> "Import a quantized .gguf model (recommended: 4-bit Qwen3) from device storage."
+                else -> "Import a .gguf model (recommended: ${LocalLlmModelStore.DEFAULT_GGUF_NAME}) from device storage."
             }
             Text(
                 text = detailText,
@@ -418,7 +419,7 @@ private fun LocalLlmModelFileCard(
             }
 
             Text(
-                text = "Offline setup: Transfer a 4-bit Qwen3 GGUF model (such as Qwen3-1.7B-Q4_K_M.gguf) to your device and import it here. This app has zero internet permission and runs all inference strictly on-device.",
+                text = "Offline setup: Transfer a GGUF model (recommended: the official ${LocalLlmModelStore.DEFAULT_GGUF_NAME}) to your device and import it here. This app has zero internet permission and runs all inference strictly on-device.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

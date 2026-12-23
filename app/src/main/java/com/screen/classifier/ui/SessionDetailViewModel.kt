@@ -10,6 +10,7 @@ import com.screen.classifier.classifier.ClassifierStatus
 import com.screen.classifier.classifier.LocalLlmManager
 import com.screen.classifier.classifier.LocalLlmStorageSnapshot
 import com.screen.classifier.classifier.ModelConfig
+import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.ContentUnitRepository
 import com.screen.classifier.data.SessionClassificationRepository
@@ -357,7 +358,7 @@ class SessionDetailViewModel(
 
         viewModelScope.launch {
             controls.update { it.copy(classificationError = null) }
-            runCatching {
+            runCatchingCancellable {
                 workScheduler.enqueueClassification(
                     sessionId = sessionId,
                     modelName = modelName,
@@ -400,7 +401,7 @@ class SessionDetailViewModel(
 
         viewModelScope.launch {
             controls.update { it.copy(classificationError = null) }
-            runCatching {
+            runCatchingCancellable {
                 workScheduler.enqueueLlmClassification(
                     sessionId = sessionId,
                     modelName = modelName,
@@ -419,7 +420,7 @@ class SessionDetailViewModel(
     fun cancelClassification() {
         viewModelScope.launch {
             controls.update { it.copy(classificationError = null) }
-            runCatching {
+            runCatchingCancellable {
                 workScheduler.cancelClassification(sessionId)
             }.onFailure { err ->
                 controls.update {
@@ -438,7 +439,7 @@ class SessionDetailViewModel(
             controls.update {
                 it.copy(isExporting = true, exportMessage = null, exportError = null)
             }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) {
                     val csv = csvExporter.exportSessionCsv(
                         sessionId = sessionId,
@@ -472,7 +473,7 @@ class SessionDetailViewModel(
             controls.update {
                 it.copy(isExporting = true, exportMessage = null, exportError = null)
             }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 val fileName = SessionCsvExporter.defaultSessionFileName(sessionId)
                 val csv = withContext(Dispatchers.IO) {
                     csvExporter.exportSessionCsv(

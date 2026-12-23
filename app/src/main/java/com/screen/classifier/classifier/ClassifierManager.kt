@@ -1,5 +1,7 @@
 package com.screen.classifier.classifier
 
+import com.screen.classifier.coroutines.runCatchingCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -105,7 +107,7 @@ class ClassifierManager(
             activeClassifier!!
         }
 
-        return runCatching {
+        return runCatchingCancellable {
             classifier.classify(
                 text = text,
                 candidateLabels = candidateLabels,
@@ -130,18 +132,24 @@ class ClassifierManager(
         _status.value = ClassifierStatus.Loading("Loading ${onnx.name} and ${tokenizer.name}...")
 
         return try {
-            val handle = withContext(ioDispatcher) {
-                loader(onnx.file, tokenizer.file, snapshot.config?.file)
+            val modelId = withContext(ioDispatcher) {
+                val handle = loader(onnx.file, tokenizer.file, snapshot.config?.file)
+                // Assign here: when cancelled, withContext drops its result, and nothing could close it.
+                activeClassifier = handle.classifier
+                handle.modelId
             }
-            activeClassifier = handle.classifier
             loadedOnnxPath = onnx.file.absolutePath
             loadedTokenizerPath = tokenizer.file.absolutePath
             _status.value = ClassifierStatus.Loaded(
-                modelId = handle.modelId,
+                modelId = modelId,
                 onnxModelName = onnx.name,
                 tokenizerName = tokenizer.name,
             )
             Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            closeActiveUnlocked()
+            _status.value = initialStatus(modelStore.snapshot.value)
+            throw cancelled
         } catch (t: Throwable) {
             closeActiveUnlocked()
             val message = t.message ?: t.javaClass.simpleName

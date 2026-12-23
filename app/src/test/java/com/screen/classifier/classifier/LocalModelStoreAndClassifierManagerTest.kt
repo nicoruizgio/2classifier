@@ -1,12 +1,16 @@
 package com.screen.classifier.classifier
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -102,6 +106,144 @@ class LocalModelStoreAndClassifierManagerTest {
         manager.unloadModel()
         assertTrue(closed)
         assertTrue(manager.status.value is ClassifierStatus.ReadyToLoad)
+    }
+
+    @Test
+    fun `ClassifierManager rethrows a cancelled load and can load again`() = runTest {
+        val store = LocalModelStore(tempFolder.newFolder("models_cancel_load"))
+        store.importStream(ByteArrayInputStream(byteArrayOf(1)), "model_quantized.onnx", ".onnx")
+        store.importStream(ByteArrayInputStream(byteArrayOf(2)), "spm.model", ".model")
+
+        var cancelLoader = false
+        var closedCount = 0
+        val manager = ClassifierManager(
+            modelStore = store,
+            ioDispatcher = Dispatchers.Unconfined,
+            loader = { _, _, _ ->
+                if (cancelLoader) throw CancellationException("Load cancelled")
+                LoadedClassifierHandle(
+                    classifier = object : ZeroShotClassifier {
+                        override suspend fun classify(
+                            text: String,
+                            candidateLabels: List<String>,
+                            hypothesisTemplate: String,
+                        ): ZeroShotClassificationResult = error("Not used")
+
+                        override fun close() {
+                            closedCount++
+                        }
+                    },
+                    modelId = "test-model",
+                )
+            },
+        )
+        assertTrue(manager.loadModel().isSuccess)
+
+        cancelLoader = true
+        try {
+            manager.loadModel()
+            fail("Expected CancellationException from loadModel()")
+        } catch (expected: CancellationException) {
+            assertEquals("Load cancelled", expected.message)
+        }
+        assertEquals(1, closedCount)
+        assertEquals(
+            ClassifierStatus.ReadyToLoad("model_quantized.onnx", "spm.model"),
+            manager.status.value,
+        )
+
+        cancelLoader = false
+        assertTrue(manager.loadModel().isSuccess)
+        assertTrue(manager.status.value is ClassifierStatus.Loaded)
+    }
+
+    @Test
+    fun `ClassifierManager closes a model that finishes loading after the load was cancelled`() = runTest {
+        val store = LocalModelStore(tempFolder.newFolder("models_cancel_running_load"))
+        store.importStream(ByteArrayInputStream(byteArrayOf(1)), "model_quantized.onnx", ".onnx")
+        store.importStream(ByteArrayInputStream(byteArrayOf(2)), "spm.model", ".model")
+
+        var whileLoading: () -> Unit = {}
+        var loadedCount = 0
+        var closedCount = 0
+        val manager = ClassifierManager(
+            modelStore = store,
+            loader = { _, _, _ ->
+                whileLoading()
+                loadedCount++
+                LoadedClassifierHandle(
+                    classifier = object : ZeroShotClassifier {
+                        override suspend fun classify(
+                            text: String,
+                            candidateLabels: List<String>,
+                            hypothesisTemplate: String,
+                        ): ZeroShotClassificationResult = error("Not used")
+
+                        override fun close() {
+                            closedCount++
+                        }
+                    },
+                    modelId = "test-model",
+                )
+            },
+        )
+
+        val load = async(start = CoroutineStart.LAZY) { manager.loadModel() }
+        whileLoading = { load.cancel(CancellationException("Load cancelled")) }
+        try {
+            load.await()
+            fail("Expected CancellationException from loadModel()")
+        } catch (expected: CancellationException) {
+            assertEquals("Load cancelled", expected.message)
+        }
+        assertEquals(1, loadedCount)
+        assertEquals(1, closedCount)
+        assertEquals(
+            ClassifierStatus.ReadyToLoad("model_quantized.onnx", "spm.model"),
+            manager.status.value,
+        )
+
+        whileLoading = {}
+        assertTrue(manager.loadModel().isSuccess)
+        assertTrue(manager.status.value is ClassifierStatus.Loaded)
+        assertEquals(1, closedCount)
+    }
+
+    @Test
+    fun `ClassifierManager rethrows a cancelled classification but returns other failures`() = runTest {
+        val store = LocalModelStore(tempFolder.newFolder("models_cancel_classify"))
+        store.importStream(ByteArrayInputStream(byteArrayOf(1)), "model_quantized.onnx", ".onnx")
+        store.importStream(ByteArrayInputStream(byteArrayOf(2)), "spm.model", ".model")
+
+        var failure: Throwable = CancellationException("Classify cancelled")
+        val manager = ClassifierManager(
+            modelStore = store,
+            ioDispatcher = Dispatchers.Unconfined,
+            loader = { _, _, _ ->
+                LoadedClassifierHandle(
+                    classifier = object : ZeroShotClassifier {
+                        override suspend fun classify(
+                            text: String,
+                            candidateLabels: List<String>,
+                            hypothesisTemplate: String,
+                        ): ZeroShotClassificationResult = throw failure
+
+                        override fun close() = Unit
+                    },
+                    modelId = "test-model",
+                )
+            },
+        )
+
+        try {
+            manager.classify("Some text", listOf("politics"))
+            fail("Expected CancellationException from classify()")
+        } catch (expected: CancellationException) {
+            assertEquals("Classify cancelled", expected.message)
+        }
+
+        failure = IllegalArgumentException("Bad input")
+        assertEquals("Bad input", manager.classify("Some text", listOf("politics")).exceptionOrNull()?.message)
     }
 
     @Test

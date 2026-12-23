@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.screen.classifier.classifier.ClassifierManager
 import com.screen.classifier.classifier.LocalLlmManager
 import com.screen.classifier.classifier.LocalLlmStorageSnapshot
+import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.data.ClassificationPromptRepository
 import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.data.GroundTruthRepository
@@ -534,7 +535,7 @@ class EvaluationDatasetDetailViewModel(
     fun deleteRun(runId: Long) {
         viewModelScope.launch {
             controls.update { it.copy(actionError = null) }
-            runCatching {
+            runCatchingCancellable {
                 repository.deleteRun(runId)
             }.onSuccess {
                 controls.update { state ->
@@ -573,7 +574,7 @@ class EvaluationDatasetDetailViewModel(
 
     fun setUnitGroundTruthLabels(unit: EvaluationLabelableUnit, labels: List<String>) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 if (unit.sessionId != null) {
                     groundTruthRepository.setLabels(
                         sessionId = unit.sessionId,
@@ -596,7 +597,7 @@ class EvaluationDatasetDetailViewModel(
 
     fun toggleUnitGroundTruthLabel(unit: EvaluationLabelableUnit, label: String) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 if (unit.sessionId != null) {
                     groundTruthRepository.toggleLabel(
                         sessionId = unit.sessionId,
@@ -619,7 +620,7 @@ class EvaluationDatasetDetailViewModel(
 
     fun clearUnitGroundTruth(unit: EvaluationLabelableUnit) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 if (unit.sessionId != null) {
                     groundTruthRepository.clearAnnotation(contentUnitId = unit.id)
                 } else {
@@ -682,7 +683,7 @@ class EvaluationDatasetDetailViewModel(
                     ),
                 )
             }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 repository.updateCandidateLabels(
                     datasetId = datasetId,
                     candidateLabels = parsed,
@@ -767,7 +768,7 @@ class EvaluationDatasetDetailViewModel(
                     ),
                 )
             }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 repository.updateDatasetSessions(
                     datasetId = datasetId,
                     sessionIds = selectedIds,
@@ -875,7 +876,7 @@ class EvaluationDatasetDetailViewModel(
         }
         viewModelScope.launch {
             controls.update { it.copy(selectedRunId = null, actionError = null) }
-            runCatching {
+            runCatchingCancellable {
                 workScheduler.enqueueClassification(datasetId)
             }.onFailure { err ->
                 controls.update {
@@ -909,7 +910,7 @@ class EvaluationDatasetDetailViewModel(
         val modelName = localLlmManager.currentModelName ?: ggufModel.name
         viewModelScope.launch {
             controls.update { it.copy(selectedRunId = null, actionError = null) }
-            runCatching {
+            runCatchingCancellable {
                 workScheduler.enqueueLlmClassification(
                     datasetId = datasetId,
                     promptId = prompt.id,
@@ -926,7 +927,7 @@ class EvaluationDatasetDetailViewModel(
     fun cancelClassification() {
         viewModelScope.launch {
             controls.update { it.copy(actionError = null) }
-            runCatching {
+            runCatchingCancellable {
                 workScheduler.cancelClassification(datasetId)
             }.onFailure { err ->
                 controls.update {
@@ -942,7 +943,7 @@ class EvaluationDatasetDetailViewModel(
         val selectedRunId = uiState.value.selectedRun?.id
         viewModelScope.launch {
             controls.update { it.copy(isExporting = true, exportMessage = null, exportError = null) }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) {
                     val csv = if (selectedRunId != null) {
                         csvExporter.exportRunPredictionsCsv(datasetId, selectedRunId, threshold)
@@ -976,7 +977,7 @@ class EvaluationDatasetDetailViewModel(
         val selectedRunId = uiState.value.selectedRun?.id
         viewModelScope.launch {
             controls.update { it.copy(isExporting = true, exportMessage = null, exportError = null) }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 val fileName = EvaluationCsvExporter.defaultPredictionsFileName(datasetId)
                 val csv = withContext(Dispatchers.IO) {
                     if (selectedRunId != null) {
@@ -1007,7 +1008,7 @@ class EvaluationDatasetDetailViewModel(
         val selectedRunId = uiState.value.selectedRun?.id
         viewModelScope.launch {
             controls.update { it.copy(isExporting = true, exportMessage = null, exportError = null) }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) {
                     val csv = if (selectedRunId != null) {
                         csvExporter.exportRunSummaryMetricsCsv(datasetId, selectedRunId, threshold)
@@ -1041,7 +1042,7 @@ class EvaluationDatasetDetailViewModel(
         val selectedRunId = uiState.value.selectedRun?.id
         viewModelScope.launch {
             controls.update { it.copy(isExporting = true, exportMessage = null, exportError = null) }
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 val fileName = EvaluationCsvExporter.defaultSummaryMetricsFileName(datasetId)
                 val csv = withContext(Dispatchers.IO) {
                     if (selectedRunId != null) {

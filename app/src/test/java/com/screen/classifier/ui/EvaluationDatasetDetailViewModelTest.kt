@@ -53,6 +53,7 @@ import java.io.File
 @Config(sdk = [35])
 class EvaluationDatasetDetailViewModelTest {
 
+    private val viewModels = TestViewModels()
     private lateinit var database: AppDatabase
     private lateinit var sessionRepository: SessionRepository
     private lateinit var contentUnitRepository: ContentUnitRepository
@@ -104,6 +105,7 @@ class EvaluationDatasetDetailViewModelTest {
 
     @After
     fun tearDown() {
+        viewModels.cancelAndJoinAll()
         database.close()
         modelDir.deleteRecursively()
         llmModelDir.deleteRecursively()
@@ -824,7 +826,7 @@ class EvaluationDatasetDetailViewModelTest {
     }
 
     private fun createDetailViewModel(datasetId: Long): EvaluationDatasetDetailViewModel =
-        EvaluationDatasetDetailViewModel(
+        viewModels.track(EvaluationDatasetDetailViewModel(
             datasetId = datasetId,
             repository = evaluationDatasetRepository,
             sessionRepository = sessionRepository,
@@ -834,7 +836,7 @@ class EvaluationDatasetDetailViewModelTest {
             csvExporter = evaluationCsvExporter,
             localLlmManager = localLlmManager,
             promptRepository = promptRepository,
-        )
+        ))
 
     private data class EnqueuedLlmCall(
         val datasetId: Long,

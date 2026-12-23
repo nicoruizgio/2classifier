@@ -7,6 +7,7 @@ import com.screen.classifier.classifier.LocalLlmGenerateFn
 import com.screen.classifier.classifier.LocalLlmGenerationOptions
 import com.screen.classifier.classifier.ZeroShotClassificationResult
 import com.screen.classifier.classifier.ZeroShotClassifier
+import com.screen.classifier.coroutines.runCatchingCancellable
 import com.screen.classifier.data.EvaluationDatasetRepository
 import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.Clock
@@ -62,7 +63,7 @@ class EvaluationClassificationRunner(
     ) : this(
         repository = repository,
         classifyUnit = { text, candidateLabels, hypothesisTemplate ->
-            runCatching {
+            runCatchingCancellable {
                 classifier.classify(
                     text = text,
                     candidateLabels = candidateLabels,

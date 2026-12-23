@@ -25,7 +25,7 @@ data class RenderedClassificationPrompt(
 object ClassificationPromptRenderer {
 
     const val TEXT_PLACEHOLDER = "{{text}}"
-    const val DEFAULT_PREVIEW_SAMPLE_TEXT = "Example Instagram post text to classify."
+    const val DEFAULT_PREVIEW_SAMPLE_TEXT = "Text to classify."
 
     private const val IM_START_SYSTEM = "<|im_start|>system\n"
     private const val IM_END_TO_USER = "<|im_end|>\n<|im_start|>user\n"
