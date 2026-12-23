@@ -52,6 +52,16 @@ data class EvaluationDataset(
 
     val progressFraction: Float
         get() = if (unitCount <= 0) 0f else (classifiedUnitCount.toFloat() / unitCount.toFloat()).coerceIn(0f, 1f)
+
+    /**
+     * Whether this dataset's status describes [latestRun], its newest Evaluation Run. A run and its
+     * dataset are updated together, while an evaluation that ends before creating a run changes only
+     * the dataset.
+     */
+    fun hasStatusOf(latestRun: EvaluationRun): Boolean =
+        classificationStatus == latestRun.status &&
+            classifiedUnitCount == latestRun.processedUnits &&
+            lastError == latestRun.lastError
 }
 
 data class EvaluationUnit(

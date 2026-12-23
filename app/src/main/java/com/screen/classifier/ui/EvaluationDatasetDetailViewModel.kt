@@ -178,6 +178,16 @@ private data class EvaluationDetailControls(
     val actionError: String? = null,
 )
 
+/**
+ * The pinned run, or else the newest one. A newest run that ended without results gives way to the
+ * newest run that has some.
+ */
+private fun List<EvaluationRun>.selectedOrDefault(selectedRunId: Long?): EvaluationRun? =
+    firstOrNull { it.id == selectedRunId }
+        ?: firstOrNull()?.takeIf { it.status.isInProgress }
+        ?: firstOrNull { it.processedUnits > 0 }
+        ?: firstOrNull()
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class EvaluationDatasetDetailViewModel(
     private val datasetId: Long,
@@ -200,7 +210,7 @@ class EvaluationDatasetDetailViewModel(
         runsFlow,
         controls.map { it.selectedRunId }.distinctUntilChanged(),
     ) { runs, selectedRunId ->
-        runs.firstOrNull { it.id == selectedRunId } ?: runs.firstOrNull()
+        runs.selectedOrDefault(selectedRunId)
     }.distinctUntilChanged()
 
     private val activeRunPredictionsFlow: Flow<ActiveRunPredictions> = combine(
@@ -294,7 +304,7 @@ class EvaluationDatasetDetailViewModel(
     ) { bundle, sessionData, storage, llmConfig, ui ->
         val dataset = bundle.dataset
         val runs = bundle.runs
-        val selectedRun = runs.firstOrNull { it.id == ui.selectedRunId } ?: runs.firstOrNull()
+        val selectedRun = runs.selectedOrDefault(ui.selectedRunId)
         val candidateLabels = dataset?.candidateLabels.orEmpty()
         val predictions = sessionData.predictions
         val llmPredictionsByUnitId = predictions.llmPredictions.associateBy { it.unitId }

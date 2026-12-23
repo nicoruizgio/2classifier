@@ -391,7 +391,12 @@ class EvaluationDatasetRepository(
 
     suspend fun deleteRun(runId: Long) {
         val existing = dao.getRunById(runId) ?: return
+        val isLatestEvaluation = getLatestRun(existing.datasetId)?.let { latest ->
+            latest.id == runId && getDataset(existing.datasetId)?.hasStatusOf(latest) == true
+        } == true
         dao.deleteRunById(runId)
+        // Otherwise the dataset's status belongs to another run, or to an evaluation without one.
+        if (!isLatestEvaluation) return
         val latestRemaining = dao.getLatestRunForDataset(existing.datasetId)
         if (latestRemaining != null) {
             dao.updateClassificationState(

@@ -388,6 +388,59 @@ class EvaluationRunsRepositoryTest {
         }
     }
 
+    @Test
+    fun deletingAnEarlierRunKeepsTheStatusOfAnEvaluationThatNeverCreatedOne() = runTest {
+        val datasetId = importScoredDataset(completedRuns = 2)
+        val runs = evalRepo.getRuns(datasetId)
+        evalRepo.markQueued(datasetId)
+
+        evalRepo.deleteRun(runs.last().id)
+        assertEquals(
+            EvaluationClassificationStatus.QUEUED,
+            evalRepo.getDataset(datasetId)!!.classificationStatus,
+        )
+
+        evalRepo.markFailed(datasetId, 0, "Failed to load model.")
+        evalRepo.deleteRun(runs.first().id)
+        val dataset = evalRepo.getDataset(datasetId)!!
+        assertEquals(EvaluationClassificationStatus.FAILED, dataset.classificationStatus)
+        assertEquals("Failed to load model.", dataset.lastError)
+    }
+
+    @Test
+    fun deletingTheLatestEvaluationsRunRestoresTheStatusOfTheOneBefore() = runTest {
+        val datasetId = importScoredDataset(completedRuns = 1)
+        val failedRunId = evalRepo.beginClassificationRun(datasetId)
+        evalRepo.markRunFailed(failedRunId, datasetId, 0, "Inference failed.")
+
+        evalRepo.deleteRun(failedRunId)
+        val restored = evalRepo.getDataset(datasetId)!!
+        assertEquals(EvaluationClassificationStatus.COMPLETED, restored.classificationStatus)
+        assertEquals(1, restored.classifiedUnitCount)
+        assertNull(restored.lastError)
+
+        evalRepo.deleteRun(evalRepo.getRuns(datasetId).single().id)
+        assertEquals(
+            EvaluationClassificationStatus.NOT_CLASSIFIED,
+            evalRepo.getDataset(datasetId)!!.classificationStatus,
+        )
+    }
+
+    private suspend fun importScoredDataset(completedRuns: Int): Long {
+        val parsed = (
+            EvaluationCsvParser.parse("text,labels\nParliament passes bill.,political") as
+                EvaluationCsvParseResult.Success
+            ).dataset
+        val datasetId = evalRepo.importDataset("CSV Eval", "pol.csv", parsed)
+        val unitId = evalRepo.getUnits(datasetId).single().id
+        repeat(completedRuns) {
+            val runId = evalRepo.beginClassificationRun(datasetId)
+            evalRepo.recordRunUnitScores(runId, datasetId, unitId, listOf(LabelScore("political", 0.9f)), 1)
+            evalRepo.markRunCompleted(runId, datasetId, 1)
+        }
+        return datasetId
+    }
+
     private class FakeClock(var now: Long) : Clock {
         override fun nowMillis(): Long = now
     }

@@ -953,6 +953,42 @@ class EvaluationDatasetDetailViewModelTest {
         }
     }
 
+    @Test
+    fun showsEarlierResultsWhenTheUnfinishedRunHasNone() = runBlocking {
+        withTimeout(10_000L) {
+            val datasetId = importSingleUnitDataset()
+            val earlierRunId = createScoredRun(datasetId, createdAtMillis = 1_700_000_010_000L)
+            evaluationDatasetRepository.markRunCompleted(earlierRunId, datasetId, 1)
+            val emptyRunId = evaluationDatasetRepository.createOnnxRun(
+                datasetId = datasetId,
+                candidateLabels = listOf("politics"),
+                hypothesisTemplate = "This text is about {}.",
+                totalUnits = 1,
+                createdAtMillis = 1_700_000_020_000L,
+            )
+            val vm = createDetailViewModel(datasetId)
+
+            // A run in progress is followed even before its first result.
+            assertEquals(emptyRunId, vm.uiState.first { it.runs.size == 2 }.selectedRun?.id)
+
+            evaluationDatasetRepository.markRunFailed(emptyRunId, datasetId, 0, "Inference failed.")
+            val failed = vm.uiState.first {
+                it.dataset?.classificationStatus == EvaluationClassificationStatus.FAILED &&
+                    it.selectedRun?.id == earlierRunId &&
+                    it.scoredUnitCount == 1
+            }
+            assertEquals(
+                "The results shown are from an earlier run.",
+                failed.unfinishedEvaluationNotice?.earlierResultsNote,
+            )
+
+            // The empty run can still be selected, for example to delete it.
+            vm.selectRun(emptyRunId)
+            vm.uiState.first { it.selectedRun?.id == emptyRunId }
+            Unit
+        }
+    }
+
     private suspend fun importSingleUnitDataset(): Long = evaluationDatasetRepository.importDataset(
         name = "Notice Benchmark",
         sourceFileName = "notice.csv",

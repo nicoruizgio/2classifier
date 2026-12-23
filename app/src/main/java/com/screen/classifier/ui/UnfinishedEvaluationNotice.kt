@@ -31,11 +31,7 @@ internal fun unfinishedEvaluationNotice(
         dataset.lastError.isNullOrBlank() -> "Latest evaluation failed."
         else -> "Latest evaluation failed: ${dataset.lastError}"
     }
-    // A run and its dataset are always updated together, while an evaluation that ends before
-    // creating a run changes only the dataset and leaves its count at 0.
-    val unfinishedRun = latestRun?.takeIf {
-        it.status == dataset.classificationStatus && it.processedUnits == dataset.classifiedUnitCount
-    }
+    val unfinishedRun = latestRun?.takeIf { dataset.hasStatusOf(it) }
     val isShowingEarlierRun = shownRun != null && shownRun.id != unfinishedRun?.id
     return UnfinishedEvaluationNotice(
         message = message,
