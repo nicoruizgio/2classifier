@@ -43,6 +43,7 @@ class LlamaCppEngineTest {
                     return "1"
                 }
 
+                override fun setAbortRequested(handle: Long, requested: Boolean) = Unit
                 override fun getLastError(handle: Long): String? = null
                 override fun getLastReusedPrefixTokens(handle: Long): Int = 24
             }
@@ -100,6 +101,7 @@ class LlamaCppEngineTest {
                 temperature: Float,
             ): String? = null
 
+            override fun setAbortRequested(handle: Long, requested: Boolean) = Unit
             override fun getLastError(handle: Long): String = "GBNF grammar parse error"
             override fun getLastReusedPrefixTokens(handle: Long): Int = 0
         }
@@ -155,6 +157,7 @@ class LlamaCppEngineTest {
                 return "1"
             }
 
+            override fun setAbortRequested(handle: Long, requested: Boolean) = Unit
             override fun getLastError(handle: Long): String? = null
             override fun getLastReusedPrefixTokens(handle: Long): Int = 0
         }
@@ -202,6 +205,7 @@ class LlamaCppEngineTest {
                 temperature: Float,
             ): String = throw CancellationException("Batch cancelled")
 
+            override fun setAbortRequested(handle: Long, requested: Boolean) = Unit
             override fun getLastError(handle: Long): String? = null
             override fun getLastReusedPrefixTokens(handle: Long): Int = 0
         }
@@ -220,5 +224,53 @@ class LlamaCppEngineTest {
         } catch (expected: CancellationException) {
             assertEquals("Batch cancelled", expected.message)
         }
+    }
+
+    @Test
+    fun `cancelling generate aborts the native call and the next generate succeeds`() = runTest {
+        val enteredGenerate = CountDownLatch(1)
+        val abortRequested = AtomicBoolean(false)
+        val calls = AtomicInteger(0)
+        val fakeBridge = object : LlamaCppNativeBridge {
+            override fun loadModel(modelPath: String, contextSize: Int, threads: Int): Long = 66L
+            override fun freeModel(handle: Long) = Unit
+            override fun countTokens(handle: Long, text: String, addSpecial: Boolean): Int = text.length
+            override fun generate(
+                handle: Long,
+                promptPrefix: String,
+                unitSuffix: String,
+                gbnfGrammar: String?,
+                maxTokens: Int,
+                temperature: Float,
+            ): String? {
+                if (calls.incrementAndGet() == 1) {
+                    enteredGenerate.countDown()
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (!abortRequested.get() && System.nanoTime() < deadline) Thread.sleep(1)
+                }
+                return if (abortRequested.get()) null else "1"
+            }
+
+            override fun setAbortRequested(handle: Long, requested: Boolean) = abortRequested.set(requested)
+            override fun getLastError(handle: Long): String = "aborted"
+            override fun getLastReusedPrefixTokens(handle: Long): Int = 0
+        }
+        val engine = LlamaCppEngine.createForTesting(
+            handle = 66L,
+            modelName = "Qwen3-1.7B-Q4_K_M.gguf",
+            contextSize = 512,
+            bridge = fakeBridge,
+            inferenceDispatcher = Dispatchers.IO,
+        )
+
+        val cancelled = async(Dispatchers.Default) { engine.generate(LocalLlmPromptInput("First")) }
+        assertTrue(enteredGenerate.await(5, TimeUnit.SECONDS))
+        cancelled.cancel()
+        assertTrue("Cancelling did not abort the native call", abortRequested.get())
+        cancelled.join()
+        assertTrue(cancelled.isCancelled)
+
+        assertTrue(engine.generate(LocalLlmPromptInput("Second")) is LocalLlmGenerationResult.Success)
+        assertFalse("Finishing normally requested an abort", abortRequested.get())
     }
 }
