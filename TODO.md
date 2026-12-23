@@ -1,10 +1,37 @@
 # TODO
 
-Items 1 and 2 finish the classification refactor started in PR #40. Items 3 and 4 are likely bugs, found by reading the code and not reproduced yet. Item 5 lists the other ideas from the architecture review of 2026-12-23.
+Updated 2026-12-23, after PR #56 (fast local LLM classification with d1-2B) was merged.
+
+## Plan
+
+The open work, in the recommended order. Details are in the linked issues and in the numbered items below. The item numbers are not the order: issues refer to them, so they stay as they are.
+
+1. **Prototype for #57 on a Pixel 10.** Find out whether foreground work really speeds up a local LLM run while the app is off screen. This is not known yet, and steps 5 and 6 depend on it. See [Testing on a phone](#testing-on-a-phone).
+2. **Item 3: Session CSV export.** Sessions classified with the local LLM export blank labels, which affects study data.
+3. **#58: emoji reach Qwen3 and other generative models in the wrong encoding.** A small fix. Do it before comparing models on Instagram captions.
+4. **Item 1: move Evaluation Datasets onto `ClassificationRuns`.** The largest task. Do it before the full fix for #57 and before #59, so each is built only once.
+5. **#57 and item 2: run classification as foreground work.** Then repeat the background check and post the result on #53. The target is under 40 s for 21 texts.
+6. **#54: make d1-2B the default model.** Blocked by #53. Afterwards, close the spec, #42.
+7. **#59 and item 4.** #59: replacing the ONNX model during a run can mix two models.
+8. **Item 5: other refactoring ideas.** Optional. Each needs its design agreed first.
+
+**For the maintainer, before step 6:** label some of your own captured posts and evaluate d1-2B on them. The accuracy in `docs/local-llm-performance-report.md` was measured on encyclopedia and news sentences, not on Instagram captions.
+
+**Decision needed if step 1 shows no gain:** accept the current background speed (107 s for 21 texts), which would let #53 close and #54 start, or look for another fix.
+
+Items 3 and 4 and #59 are likely bugs, found by reading the code and not reproduced yet.
+
+### Testing on a phone
+
+- The Pixel 10 used for #53 has the `d1_speed_test_21` Evaluation Dataset (21 texts written for the test) and d1-2B imported. Results so far are on #53: 8.2 to 8.4 s on screen, 107 s off screen.
+- Build with `-PenableNativeLlm=true` (see `docs/agents/build.md`) and install with `adb install -r`, which keeps the app's data. `adb` is in the SDK's `platform-tools`.
+- Do not force-stop the app if you can avoid it: Android then turns off its accessibility service, which must be turned on again by hand before capturing a Session.
+- Do not sample `/proc` heavily or poll the database during an off-screen run. The app has only 3 cores there, so this can distort the times.
+- The database from before PR #56 (version 10) is in the app's private storage, in `backup_before_d1/`. Delete it once it is no longer needed.
 
 ## 1. Move Evaluation Datasets onto `ClassificationRuns` (phase 2)
 
-Do this one first. Phase 1 (PR #40) built the shared module and moved **Sessions** onto it. **Evaluation Datasets** still have their own runner, worker and scheduler, with the old behaviour:
+Phase 1 (PR #40) built the shared module and moved **Sessions** onto it. **Evaluation Datasets** still have their own runner, worker and scheduler, with the old behaviour:
 
 - When Android stops a long evaluation, the restarted job begins again from the first unit as a new **Evaluation Run** and leaves a `CANCELLED` one behind. A long local LLM evaluation could keep restarting without ever finishing.
 - After such a stop, the dataset shows as `CANCELLED` until the model has reloaded and the new run starts.
@@ -12,7 +39,7 @@ Do this one first. Phase 1 (PR #40) built the shared module and moved **Sessions
 **Agreed design:**
 
 - Create the Evaluation Run when it is requested, not when its worker starts. Its labels or **Classification Prompt** are fixed from then on. Queued runs appear in the run list, including those cancelled before they start.
-- Follow the same rules as Sessions: only a cancel or a newer run on the same dataset cancels a run, progress is always kept, and an interrupted run resumes unless the model file name changed.
+- Follow the same rules as Sessions: only a cancel or a newer run on the same dataset cancels a run, progress is always kept, and an interrupted run resumes unless the model changed. Since PR #56, `ClassificationRuns` checks this by file name and, for local LLMs, by import time.
 - Record the `.onnx` file name on ONNX runs. They store "ONNX" today.
 - Keep the dataset's own copy of the status, updated together with the run, so no database migration is needed.
 - Keep Session and Evaluation Run results in separate tables (ADR-0002).
@@ -21,6 +48,7 @@ Do this one first. Phase 1 (PR #40) built the shared module and moved **Sessions
 
 - Add an Evaluation Run adapter for `ClassificationRunStore`, covering both CSV and Session-backed datasets.
 - Reduce `EvaluationClassificationWorker` to a thin shell, as `SessionClassificationWorker` is. Decide what happens to jobs queued by the previous version, which have no run ID.
+- Keep what PR #56 added to the Evaluation path: a run fails if its local LLM file is replaced or removed, and a Classification Prompt with more than 26 classes fails on d1-2B.
 - Have `EvaluationDatasetDetailViewModel` and `EvaluationDatasetsViewModel` call `ClassificationRuns` directly.
 - Delete `EvaluationClassificationRunner`, `EvaluationWorkScheduler`, `ActiveWork`, and the run-writing functions in `EvaluationDatasetRepository`.
 
@@ -28,7 +56,11 @@ Do this one first. Phase 1 (PR #40) built the shared module and moved **Sessions
 
 ## 2. Keep long classification jobs running
 
+Issue #57 covers this together with the slow background speed.
+
 **Problem:** Android normally stops a background job after about 10 minutes, and neither worker asks to run longer (there is no `setForeground` call). A Session run now resumes after a stop, but with gaps between restarts. Evaluation Runs will do the same after item 1.
+
+Local LLM runs are also about 13 times slower off screen, because Android keeps the cores at low clock speeds (measured on #53).
 
 **To reproduce:** run a local LLM classification that takes more than 10 minutes on a device, and check that it stops and resumes.
 
