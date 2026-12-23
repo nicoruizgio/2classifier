@@ -29,6 +29,10 @@ set(GGML_CUDA OFF CACHE BOOL "" FORCE)
 set(GGML_METAL OFF CACHE BOOL "" FORCE)
 set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 
+# Debug builds have no -O flag, which makes inference far too slow to use. These follow
+# the build type's own flags, so they win in every build type. The -g flag stays.
+add_compile_options(-O3 -DNDEBUG)
+
 add_subdirectory("${LLAMA_CPP_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/llama.cpp")
 
 add_library(llama_classifier_jni SHARED
@@ -42,7 +46,6 @@ target_include_directories(llama_classifier_jni PRIVATE
 )
 
 target_compile_options(llama_classifier_jni PRIVATE
-    -O3
     -fvisibility=hidden
     -Wall
     -Wextra
