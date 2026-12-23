@@ -33,6 +33,10 @@ import com.screen.classifier.domain.ParsedContentUnit
 import com.screen.classifier.domain.SessionClassificationStatus
 import com.screen.classifier.session.SessionRunStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -386,6 +390,66 @@ class SessionLlmClassificationTest {
         assertTrue(outcome.errorMessage, "Qwen3-1.7B-Q8_0.gguf to d1-2B-Q4_0.gguf" in outcome.errorMessage)
         assertEquals(emptyList<String>(), d1.prompts)
         assertEquals(listOf(StoredPrediction("1", "political", "1")), storedPredictions(session, runId))
+    }
+
+    @Test
+    fun cancelledDecisionModelRunKeepsItsResultsAndDoesNotContinue() = runTest {
+        val session = recordSession("Unit 1", "Unit 2", "Unit 3")
+        val reachedUnit2 = CompletableDeferred<Unit>()
+        val engine = FakeDecisionEngine { input, _ ->
+            if ("Unit 2" in input.fullPrompt) {
+                reachedUnit2.complete(Unit)
+                awaitCancellation()
+            }
+            decided(0.9f, 0.1f)
+        }
+        val runs = runs(engine)
+        val runId = runs.request(
+            session,
+            ClassifierConfiguration.LocalLlm(engine.modelName, createBinaryPoliticalPrompt()),
+        )
+        val worker = launch { runs.execute(runId) }
+        reachedUnit2.await()
+
+        runs.cancel(session)
+        worker.cancelAndJoin()
+
+        val run = classificationRepository.getRun(runId)!!
+        assertEquals(SessionClassificationStatus.CANCELLED, run.status)
+        assertEquals(1, run.processedUnits)
+        assertEquals(ClassificationOutcome.AlreadyEnded, runs.execute(runId))
+        assertEquals(listOf(StoredPrediction("1", "political", "1")), storedPredictions(session, runId))
+    }
+
+    @Test
+    fun interruptedDecisionModelRunResumesWithTheFirstUnitWithoutAResult() = runTest {
+        val session = recordSession("Unit 1", "Unit 2", "Unit 3")
+        val reachedUnit2 = CompletableDeferred<Unit>()
+        val stopped = FakeDecisionEngine { input, _ ->
+            if ("Unit 2" in input.fullPrompt) {
+                reachedUnit2.complete(Unit)
+                awaitCancellation()
+            }
+            decided(0.9f, 0.1f)
+        }
+        val runId = runs(stopped).request(
+            session,
+            ClassifierConfiguration.LocalLlm(stopped.modelName, createBinaryPoliticalPrompt()),
+        )
+        val worker = launch { runs(stopped).execute(runId) }
+        reachedUnit2.await()
+        worker.cancelAndJoin()
+        assertEquals(SessionClassificationStatus.QUEUED, classificationRepository.getRun(runId)!!.status)
+
+        val restarted = FakeDecisionEngine { _, _ -> decided(0.2f, 0.8f) }
+        assertEquals(ClassificationOutcome.Completed, runs(restarted).execute(runId))
+
+        assertEquals(2, restarted.prompts.size)
+        assertEquals(
+            listOf(listOf(0.9f, 0.1f), listOf(0.2f, 0.8f), listOf(0.2f, 0.8f)),
+            classificationRepository.getLlmPredictionsForRun(runId).sortedBy { it.contentUnitId }
+                .map { prediction -> prediction.classProbabilities.map { it.probability } },
+        )
     }
 
     private data class StoredPrediction(

@@ -10,17 +10,12 @@ class GbnfGrammarAndOutputParserTest {
 
     @Test
     fun buildsStrictGbnfGrammarForPromptCodes() {
-        val prompt = ClassificationPrompt(
-            id = 1L,
-            name = "Binary",
-            instructions = "Classify.",
-            classes = listOf(
+        val grammar = GbnfGrammarBuilder.buildFromClasses(
+            listOf(
                 ClassificationPromptClass("political", "1"),
                 ClassificationPromptClass("non-political", "2"),
             ),
         )
-
-        val grammar = GbnfGrammarBuilder.build(prompt)
 
         assertEquals("""root ::= "1" | "2"""", grammar)
     }

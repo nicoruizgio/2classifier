@@ -376,20 +376,5 @@ class LlamaCppEngine private constructor(
                 inferenceDispatcher = inferenceDispatcher,
             )
         }
-
-        internal fun createForTesting(
-            handle: Long,
-            modelName: String,
-            contextSize: Int,
-            bridge: LlamaCppNativeBridge,
-            inferenceDispatcher: CoroutineDispatcher = Dispatchers.Default,
-        ): LlamaCppEngine = LlamaCppEngine(
-            handle = handle,
-            modelName = modelName,
-            contextSize = contextSize,
-            kind = LocalLlmModelKind.GENERATIVE,
-            bridge = bridge,
-            inferenceDispatcher = inferenceDispatcher,
-        )
     }
 }

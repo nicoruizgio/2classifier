@@ -1,16 +1,8 @@
 package com.screen.classifier.classifier
 
-import com.screen.classifier.domain.ClassificationPrompt
 import com.screen.classifier.domain.ClassificationPromptClass
-import com.screen.classifier.domain.ClassificationPromptDraft
 
 object GbnfGrammarBuilder {
-
-    fun build(prompt: ClassificationPrompt): String =
-        buildFromClasses(prompt.classes)
-
-    fun build(draft: ClassificationPromptDraft): String =
-        buildFromClasses(draft.classes)
 
     fun buildFromClasses(classes: List<ClassificationPromptClass>): String =
         buildFromCodes(classes.map { it.code })

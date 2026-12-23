@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "gguf.h"
+#include "tokenize.h"
 
 namespace {
 
@@ -19,19 +20,7 @@ std::string decision_key(const std::string &architecture, const std::string &nam
 
 // The prompt writes its own start token, so the tokenizer adds none.
 std::vector<llama_token> tokenize(const llama_vocab *vocab, const std::string &text) {
-    const auto length = static_cast<int32_t>(text.size());
-    std::vector<llama_token> tokens(text.size() + 1);
-    const int32_t count = llama_tokenize(
-        vocab,
-        text.c_str(),
-        length,
-        tokens.data(),
-        static_cast<int32_t>(tokens.size()),
-        /* add_special = */ false,
-        /* parse_special = */ true
-    );
-    tokens.resize(static_cast<size_t>(std::max<int32_t>(count, 0)));
-    return tokens;
+    return tokenize(vocab, text, /* add_special = */ false);
 }
 
 // The model file can have a temperature for a range of option counts, and has one for all counts.

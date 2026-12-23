@@ -27,7 +27,7 @@ object DecisionPromptRenderer {
 
     /**
      * The first character of each marker that d1-2B reads as one special token: all of the control and
-     * user-defined tokens in its model file. The reference breaks only `<|name|>` and `<image>`, but a post
+     * user-defined tokens in its model file. The reference breaks only `<|name|>` and `<image>`, but a Content Unit
      * must not be able to write the others either, such as the `<think>` that the prompt itself uses.
      */
     private val MARKER_START = Regex(

@@ -17,6 +17,7 @@
 #include "decision.h"
 #include "ggml-backend.h"
 #include "llama.h"
+#include "tokenize.h"
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -104,43 +105,6 @@ std::string bytes_to_string(JNIEnv *env, jbyteArray bytes) {
     std::string result(static_cast<size_t>(env->GetArrayLength(bytes)), '\0');
     env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(result.size()), reinterpret_cast<jbyte *>(result.data()));
     return result;
-}
-
-std::vector<llama_token> tokenize_text(
-    const llama_vocab *vocab,
-    const std::string &text,
-    bool add_special
-) {
-    if (text.empty()) {
-        return {};
-    }
-    const int32_t n_prompt = -llama_tokenize(
-        vocab,
-        text.c_str(),
-        static_cast<int32_t>(text.size()),
-        nullptr,
-        0,
-        add_special,
-        /* parse_special = */ true
-    );
-    if (n_prompt <= 0) {
-        return {};
-    }
-    std::vector<llama_token> tokens(static_cast<size_t>(n_prompt));
-    const int32_t actual = llama_tokenize(
-        vocab,
-        text.c_str(),
-        static_cast<int32_t>(text.size()),
-        tokens.data(),
-        static_cast<int32_t>(tokens.size()),
-        add_special,
-        /* parse_special = */ true
-    );
-    if (actual < 0) {
-        return {};
-    }
-    tokens.resize(static_cast<size_t>(actual));
-    return tokens;
 }
 
 bool decode_token_span(
@@ -363,7 +327,7 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeCountTokens(
     if (text.empty()) {
         return 0;
     }
-    const auto tokens = tokenize_text(session->vocab, text, add_special == JNI_TRUE);
+    const auto tokens = tokenize(session->vocab, text, add_special == JNI_TRUE);
     return static_cast<jint>(tokens.size());
 }
 
@@ -390,12 +354,12 @@ Java_com_screen_classifier_classifier_JniLlamaCppBridge_nativeGenerate(
     const std::string grammar = jstring_to_utf8(env, gbnf_grammar_jstr);
     const int32_t max_new_tokens = std::max<int32_t>(max_tokens, 1);
 
-    std::vector<llama_token> prefix_tokens = tokenize_text(
+    std::vector<llama_token> prefix_tokens = tokenize(
         session->vocab,
         prompt_prefix,
         /* add_special = */ true
     );
-    std::vector<llama_token> suffix_tokens = tokenize_text(
+    std::vector<llama_token> suffix_tokens = tokenize(
         session->vocab,
         unit_suffix,
         /* add_special = */ false
