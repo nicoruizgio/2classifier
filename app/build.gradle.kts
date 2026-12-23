@@ -35,9 +35,11 @@ val localProps = Properties().apply {
 val androidSdkDir: File? = (localProps.getProperty("sdk.dir") ?: System.getenv("ANDROID_HOME"))
     ?.takeIf { it.isNotBlank() }
     ?.let(::File)
+val nativeNdkVersion = providers.gradleProperty("nativeNdkVersion").get()
+val nativeCmakeVersion = providers.gradleProperty("nativeCmakeVersion").get()
 val hasLocalNdkAndCmake = androidSdkDir != null &&
-    File(androidSdkDir, "ndk").listFiles()?.any { it.isDirectory } == true &&
-    File(androidSdkDir, "cmake").listFiles()?.any { it.isDirectory } == true
+    File(androidSdkDir, "ndk/$nativeNdkVersion").isDirectory &&
+    File(androidSdkDir, "cmake/$nativeCmakeVersion").isDirectory
 val llamaCppSourcePresent = file("src/main/cpp/llama.cpp/CMakeLists.txt").isFile
 val enableNativeLlm = providers.gradleProperty("enableNativeLlm")
     .map { it.equals("true", ignoreCase = true) }
@@ -74,10 +76,11 @@ android {
     }
 
     if (enableNativeLlm) {
+        ndkVersion = nativeNdkVersion
         externalNativeBuild {
             cmake {
                 path = file("src/main/cpp/CMakeLists.txt")
-                version = "3.22.1"
+                version = nativeCmakeVersion
             }
         }
     }
